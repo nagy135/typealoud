@@ -1,18 +1,18 @@
 # TypeAloud
 
-Launch TypeAloud from Raycast while editing text on your Mac. Start speaking when the waveform appears. Apple’s SpeechAnalyzer transcribes English on device and shows a live preview. TypeAloud remembers the app you were using and exits after each dictation.
+Launch TypeAloud from Raycast while editing text on your Mac. Start speaking when the top-left dot turns **red** and the recorder says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. TypeAloud remembers the app you were using and exits after each dictation.
 
 | Key | In the recorder |
 | --- | --- |
 | Return | Finish the transcript, run the selected cleanup if any, then paste |
 | Escape | Cancel without pasting, including while waiting for cleanup |
-| ⌘, | Open Settings while the microphone keeps listening |
+| ⌘, | Open Settings and pause dictation |
 
-Settings apply to the current dictation and persist across launches. Click Done or press Escape in Settings to return to the recorder. TypeAloud registers no global shortcuts.
+Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. Wait for the red dot to return before speaking. TypeAloud registers no global shortcuts.
 
 ## Install
 
-Use an Apple silicon Mac running macOS 26 or newer with Xcode 26 or newer selected.
+Use an Apple silicon Mac running macOS 26 or newer with Xcode 26.4 or newer (Swift 6.3+) selected.
 
 ```sh
 git clone https://github.com/nagy135/typealoud.git
@@ -24,11 +24,29 @@ This installs and registers `~/Applications/TypeAloud.app`. In Raycast, assign a
 
 On first use, grant Microphone access. macOS may download the English (US) speech model. Automatic paste requires Accessibility access in System Settings → Privacy & Security. After granting access, return to the recorder and press Return again. Copy is available if you prefer to paste manually.
 
-The default build uses ad hoc signing. macOS may ask for permissions again after a rebuild. If you have a signing identity, pass it with `make install SIGN_IDENTITY="Apple Development: …"` on a fresh build.
+### Keep permissions across updates
+
+Use the same signing certificate for each build. To save a local identity, put its 40-character SHA-1 fingerprint from `security find-identity -p codesigning` in `~/Library/Application Support/TypeAloud/signing-identity`. This file identifies a certificate in your Keychain. Keep the private key in Keychain. Alternatively, pass `SIGN_IDENTITY` to make.
+
+Without a configured identity, new installations use ad hoc signing and macOS can prompt again after each rebuild. Switching from ad hoc signing to a persistent identity can require a fresh approval. Once installed with a persistent identity, `make install` checks the replacement against the installed app's designated requirement before copying it. If that check fails, the installed app stays in place. Never reset privacy permissions as a routine update step.
+
+## Speech recognition
+
+Press ⌘, while recording and select **Apple** (the default) or **Parakeet Unified**. Switching transcribes the current recording again with the new engine and remembers your selection. To compare raw transcripts, choose **None** under Text cleanup.
+
+Parakeet downloads about 1.2 GB of verified model files from Hugging Face once. The files stay on disk. TypeAloud loads the selected engine on launch, buffers your words while it loads, and waits for the final transcript if you press Return early. No background service runs between dictations.
+
+TypeAloud buffers audio from the first frame while it checks the input. The red dot appears after two consecutive buffers with sound, including faint room noise. Bluetooth inputs also get at least 320 ms of audio to settle. Some microphones filter quiet rooms to complete silence, so the dot also appears after 1.5 seconds of continuous input. This is an estimate of readiness. A muted microphone can still deliver silence.
+
+The timer counts received audio. If a microphone disconnects or stops delivering audio, TypeAloud pauses the timer and tries to reconnect up to three times. Wait for the red dot to return and repeat anything said during the gap.
+
+With Parakeet, a pause after a short phrase can trigger an early preview. If Return produces no words despite a signal, TypeAloud tries the buffered recording once more with Parakeet’s longer windows on this Mac.
+
+Core ML can take several seconds to prepare a model the first time. To download and prepare Parakeet before dictating, run `~/Applications/TypeAloud.app/Contents/MacOS/TypeAloud --prepare-parakeet`. This leaves the microphone off and keeps your current settings.
 
 ## Text cleanup
 
-- **None** is the default. Paste Apple's transcript directly.
+- **None** is the default. Paste the selected recognizer's transcript directly.
 - **Codex** uses the signed-in Codex CLI. Choose a model from its local catalog or type a model ID.
 - **Claude** uses the signed-in Claude Code CLI. Choose an alias or type the full model ID.
 
@@ -36,14 +54,27 @@ Install and sign in to the relevant CLI before using either provider. Model avai
 
 If cleanup fails, press ⌘, to change the settings, then retry with Return. Select None to recover the original transcript without making another request.
 
+### Personal dictionary
+
+Click the book beside Settings in the recorder. Type a word or phrase exactly as it should appear and press Return or click Add. Click the trash icon to delete an entry. Changes save immediately and apply to the current dictation. Done or Escape returns to the recorder and resumes dictation.
+
+Claude and Codex share the list. For example, adding `TypeAloud` helps cleanup recognize “type aloud” when you’re talking about the app. The model uses context to decide whether to make a correction. The live transcript and **None** mode stay unchanged.
+
 ## Data handling
 
-Audio goes to Apple's on-device speech recognizer. TypeAloud keeps no dictation history. When you select Codex or Claude, pressing Return sends your transcript and editing instructions through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
+Recognition runs locally. To support switching, TypeAloud buffers the current recording in memory (about 2 MB per minute) until you finish or cancel. It keeps no dictation history. When you select Codex or Claude, pressing Return sends your transcript, editing instructions, and all saved dictionary entries through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
 
 TypeAloud uses the clipboard to send ⌘V to the original app and restores the previous clipboard if it hasn't changed. If the destination is missing or the detected field changes, TypeAloud offers Copy. Some apps expose limited accessibility information or ignore synthetic paste events. Check the destination before pressing Return.
 
 ## Development
 
 - `make build` creates a signed app bundle in `.build`.
-- `make test` checks settings, CLI behavior with local stubs, cancellation, clipboard handling and speech recognition using a synthesized recording. It needs the English speech assets and uses a private test clipboard.
+- `make test` checks pausing and resuming capture, dictionary storage and prompt handling, settings, CLI behavior with local stubs, cancellation, clipboard handling and speech recognition using a synthesized recording. It needs the English speech assets and uses a private test clipboard.
+- `TEST_PARAKEET=1 make test` also exercises Parakeet on launch, short phrases, audio format changes, blank transcripts, live switching, replay and early Return. It downloads the model if needed.
 - `make install` builds and copies the app to your Applications folder.
+
+## Acknowledgments
+
+[AVFoundation and Speech](https://developer.apple.com/documentation/speech) provide audio capture and Apple transcription. [AnySpeechRecognizer](https://github.com/mattt/AnySpeechRecognizer) provides the Swift interface and Core ML runtime for [Parakeet Unified EN 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b). The [Core ML conversion](https://huggingface.co/mattt/parakeet-unified-en-0.6b-coreml) is downloaded separately.
+
+Licensed by NVIDIA Corporation under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).

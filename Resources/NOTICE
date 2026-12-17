@@ -1,0 +1,6 @@
+Parakeet Unified EN 0.6B by NVIDIA
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/
+
+The Core ML conversion by AnySpeechRecognizer is downloaded separately.
+https://huggingface.co/mattt/parakeet-unified-en-0.6b-coreml

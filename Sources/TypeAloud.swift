@@ -9,12 +9,26 @@ final class RecorderPanel: NSPanel {
 final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var destination: Destination?
     private var recorder: RecorderPanel!
-    private var settings: NSWindow?
+    private enum Editor: String { case settings = "Settings", dictionary = "Dictionary" }
+    private var editor: NSWindow?
     private var session: Session!
     private var keys: Any?
 
     static func main() {
         let delegate = TypeAloud()
+        if CommandLine.arguments.contains("--prepare-parakeet") {
+            Task {
+                do {
+                    try await RecognitionEngine.prepareParakeet()
+                    print("Parakeet Unified is ready.")
+                    exit(EXIT_SUCCESS)
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(EXIT_FAILURE)
+                }
+            }
+            dispatchMain()
+        }
         delegate.destination = Destination.capture()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -36,7 +50,8 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func setup() {
         session = Session(destination: destination)
-        session.showSettings = { [weak self] in self?.openSettings() }
+        session.showSettings = { [weak self] in self?.open(.settings) }
+        session.showDictionary = { [weak self] in self?.open(.dictionary) }
         session.present = { [weak self] in self?.present() }
         session.hide = { [weak self] in self?.recorder.orderOut(nil) }
         let menu = NSMenu()
@@ -75,7 +90,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func present() {
         NSApp.activate(ignoringOtherApps: true)
-        (settings ?? recorder).makeKeyAndOrderFront(nil)
+        (editor ?? recorder).makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -90,13 +105,13 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
         if mods == .command && event.charactersIgnoringModifiers == "," {
-            openSettings()
+            open(.settings)
             return true
         }
         let close = (mods == .command && event.charactersIgnoringModifiers == "w") ||
                     (mods.isEmpty && event.keyCode == 53)
-        if let settings {
-            if close { settings.close(); return true }
+        if let editor {
+            if close { editor.close(); return true }
             return false
         }
         if close { session.cancel(); return true }
@@ -107,29 +122,39 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    private func openSettings() {
+    private func open(_ kind: Editor) {
         guard session.canConfigure else { return }
-        if let settings { settings.makeKeyAndOrderFront(nil); return }
-        let view = SettingsView(session: session, catalog: Catalog.local()) { [weak self] in
-            self?.settings?.close()
+        let title = "TypeAloud " + kind.rawValue
+        if let editor, editor.title == title { editor.makeKeyAndOrderFront(nil); return }
+        session.setEditorOpen(true)
+        // Replacing an editor must not resume capture between the two windows.
+        editor?.delegate = nil
+        editor?.close()
+        let done: () -> Void = { [weak self] in self?.editor?.close() }
+        let host: NSView
+        switch kind {
+        case .settings:
+            host = NSHostingView(rootView: SettingsView(session: session, catalog: Catalog.local(), done: done))
+        case .dictionary:
+            host = NSHostingView(rootView: DictionaryView(session: session, done: done))
         }
-        let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "TypeAloud Settings"
+        window.title = title
         window.level = .floating
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.delegate = self
         window.center()
-        settings = window
+        editor = window
         window.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === settings {
-            settings = nil
+        if notification.object as? NSWindow === editor {
+            editor = nil
+            session.setEditorOpen(false)
             present()
         }
     }

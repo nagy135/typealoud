@@ -9,11 +9,46 @@ final class Session: ObservableObject {
     @Published var text = ""
     @Published var detail = ""
     @Published var levels = [Float](repeating: 0, count: 48)
-    @Published var started = Date()
+    @Published private(set) var isPaused = false
+    @Published private(set) var reconnecting = false
+    @Published private(set) var disconnected = false
+    var elapsed: Int { speech.recordedFrames / 16_000 }
     private let store: UserDefaults
+    @Published private(set) var dictionary: [String] {
+        didSet { store.set(dictionary, forKey: "dictionary") }
+    }
     @Published var preferences: Preferences { didSet { preferences.save(to: store) } }
+    @Published var recognition: RecognitionEngine {
+        didSet {
+            store.set(recognition.rawValue, forKey: "recognition")
+            speech.select(recognition)
+        }
+    }
+    @Published private(set) var recognitionStatus = ""
+    var isListening: Bool {
+        phase == .recording && !isPaused && !reconnecting && !disconnected
+    }
+
+    var placeholder: String {
+        if isPaused { return "Click Done or press Escape to resume dictation." }
+        if reconnecting || phase == .starting { return "Wait for the red dot…" }
+        if isListening { return "Speak now" }
+        if !recognitionStatus.isEmpty { return recognitionStatus }
+        if phase == .finishing { return "Finishing transcript…" }
+        return ""
+    }
+
+    var listeningHint: String? {
+        guard isListening, text.isEmpty else { return nil }
+        if !recognitionStatus.isEmpty { return recognitionStatus + " Audio is buffered." }
+        if speech.hasSignal && elapsed >= 5 { return "Audio received. Press Return to finish or ⌘, to try another recognizer." }
+        if !speech.hasSignal && elapsed >= 4 { return "Input is quiet. Check your microphone or speak closer." }
+        return nil
+    }
+
     let destination: Destination?
-    let speech = Dictation()
+    let speech: Dictation
+    var showDictionary: () -> Void = {}
     var showSettings: () -> Void = {}
     var present: () -> Void = {}
     var hide: () -> Void = {}
@@ -23,23 +58,54 @@ final class Session: ObservableObject {
     private var askedForAccess = false
     private var closed = false
 
-    init(destination: Destination?, store: UserDefaults = .standard) {
+    init(destination: Destination?, store: UserDefaults = .standard, speech: Dictation = Dictation()) {
+        self.speech = speech
         self.store = store
+        dictionary = store.stringArray(forKey: "dictionary") ?? []
         preferences = Preferences.load(from: store)
+        recognition = store.string(forKey: "recognition").flatMap(RecognitionEngine.init(rawValue:)) ?? .apple
         self.destination = destination
+        speech.select(recognition)
+        speech.onStatus = { [weak self] value in self?.recognitionStatus = value }
         speech.onText = { [weak self] value in self?.text = value }
-        speech.onLevel = { [weak self] value in
-            guard let self, phase == .recording else { return }
+        speech.onReconnect = { [weak self] in
+            self?.reconnecting = true
+            self?.levels = [Float](repeating: 0, count: 48)
+        }
+        speech.onDisconnect = { [weak self] in
+            guard let self else { return }
+            reconnecting = false
+            disconnected = true
+            // Even before the cue, a short utterance can be available to finish.
+            if phase == .starting { phase = .recording }
+            detail = "Microphone disconnected. Press Return to finish with the audio recorded so far, or Escape to cancel."
+        }
+        speech.onAudio = { [weak self] level in
+            guard let self, !closed, !isPaused, phase == .starting || phase == .recording else { return }
+            if phase == .starting { phase = .recording }
+            if reconnecting { reconnecting = false }
             levels.removeFirst()
-            levels.append(value)
+            levels.append(level)
         }
         speech.onError = { [weak self] error in self?.fail(error) }
     }
 
+    func setEditorOpen(_ open: Bool) {
+        guard !closed, !disconnected, phase == .starting || phase == .recording,
+              isPaused != open else { return }
+        isPaused = open
+        reconnecting = !open && phase == .recording
+        levels = [Float](repeating: 0, count: 48)
+        speech.microphone.setPaused(open)
+    }
+
     var title: String {
-        switch phase {
-        case .starting: "Preparing microphone"
-        case .recording: "Listening"
+        if isPaused { return "Dictation paused" }
+        if reconnecting && (phase == .starting || phase == .recording) { return "Reconnecting microphone" }
+        if disconnected && phase == .recording { return "Microphone disconnected" }
+        return switch phase {
+        case .starting: "Getting ready…"
+        case .recording: recognition == .apple ? "Listening" : "Listening · Parakeet"
         case .finishing: "Finishing transcript"
         case .cleaning: "Editing with \(preferences.provider.rawValue)"
         case .retry: "Cleanup failed"
@@ -51,7 +117,8 @@ final class Session: ObservableObject {
     }
 
     var action: String? {
-        switch phase {
+        if isPaused { return nil }
+        return switch phase {
         case .recording: "Paste"
         case .retry: "Retry"
         case .access: "Paste"
@@ -63,19 +130,36 @@ final class Session: ObservableObject {
 
     var canConfigure: Bool { [.starting, .recording, .retry, .failed].contains(phase) }
 
+    func dictionaryEntry(_ input: String) -> String? {
+        let term = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !term.isEmpty, !dictionary.contains(where: { $0.caseInsensitiveCompare(term) == .orderedSame })
+        else { return nil }
+        return term
+    }
+
+    @discardableResult
+    func addWord(_ input: String) -> Bool {
+        guard let term = dictionaryEntry(input) else { return false }
+        dictionary.insert(term, at: 0)
+        return true
+    }
+
+    func removeWord(_ term: String) {
+        dictionary.removeAll { $0 == term }
+    }
+
     func start() {
         work = Task {
             do {
-                try await speech.start {
-                    started = Date()
-                    phase = .recording
-                }
+                try await speech.start()
             } catch { if !Task.isCancelled { fail(error) } }
         }
     }
 
     private func fail(_ error: Error) {
         guard !closed, [.starting, .recording, .finishing].contains(phase) else { return }
+        isPaused = false
+        reconnecting = false
         phase = .failed
         detail = error.localizedDescription
         speech.cancel()
@@ -104,8 +188,11 @@ final class Session: ObservableObject {
     }
 
     func confirm() {
+        guard !isPaused else { return }
         switch phase {
         case .recording:
+            detail = ""
+            reconnecting = false
             phase = .finishing
             work = Task {
                 do {
@@ -134,7 +221,7 @@ final class Session: ObservableObject {
         if config.provider != .none {
             phase = .cleaning
             do {
-                let output = try await Cleanup(preferences: config).run(raw)
+                let output = try await Cleanup(preferences: config, dictionary: dictionary).run(raw)
                 try Task.checkCancellation()
                 text = output
             } catch {

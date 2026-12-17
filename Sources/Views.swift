@@ -1,6 +1,7 @@
 import SwiftUI
 
 private let sea = Color(red: 0.51, green: 0.89, blue: 0.86)
+private let recordingRed = Color(red: 1, green: 0.29, blue: 0.32)
 private let mist = Color(red: 0.72, green: 0.76, blue: 0.86)
 
 struct RecorderView: View {
@@ -9,9 +10,13 @@ struct RecorderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
-                if session.phase == .recording {
-                    Circle().fill(sea).frame(width: 8, height: 8)
-                } else if session.action == nil {
+                if session.isPaused {
+                    Image(systemName: "pause.fill").foregroundStyle(sea)
+                } else if session.isListening {
+                    Circle().fill(recordingRed).frame(width: 13, height: 13)
+                        .background(Circle().fill(recordingRed.opacity(0.20)).padding(-4))
+                        .accessibilityHidden(true)
+                } else if session.action == nil || session.reconnecting {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "waveform").foregroundStyle(sea)
@@ -19,12 +24,13 @@ struct RecorderView: View {
                 Text(session.title).font(.system(size: 14, weight: .semibold))
                 if session.phase == .recording {
                     meter
-                    TimelineView(.periodic(from: session.started, by: 1)) { context in
-                        let elapsed = max(0, Int(context.date.timeIntervalSince(session.started)))
-                        Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
-                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(mist)
-                    }
+                    Text(String(format: "%02d:%02d", session.elapsed / 60, session.elapsed % 60))
+                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(mist)
                 } else { Spacer() }
+                Button(action: session.showDictionary) {
+                    Image(systemName: "book.closed").font(.system(size: 15)).frame(width: 24, height: 24)
+                }
+                .help("Dictionary").accessibilityLabel("Dictionary").disabled(!session.canConfigure)
                 Button(action: session.showSettings) {
                     Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 24, height: 24)
                 }
@@ -33,10 +39,19 @@ struct RecorderView: View {
             if session.detail.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        Text(session.text.isEmpty ? "Speak naturally…" : session.text)
-                            .foregroundStyle(session.text.isEmpty ? mist : .white)
-                            .font(.system(size: 18)).lineSpacing(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if session.isListening && session.text.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(session.placeholder).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                                if let hint = session.listeningHint {
+                                    Text(hint).font(.system(size: 13)).foregroundStyle(mist)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(session.text.isEmpty ? session.placeholder : session.text)
+                                .foregroundStyle(session.text.isEmpty ? mist : .white)
+                                .font(.system(size: 18)).lineSpacing(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         Color.clear.frame(height: 1).id("end")
                     }
                     .onChange(of: session.text) { proxy.scrollTo("end", anchor: .bottom) }
@@ -97,23 +112,132 @@ struct RecorderView: View {
     }
 }
 
+struct DictionaryView: View {
+    @ObservedObject var session: Session
+    let done: () -> Void
+    @State private var draft = ""
+    @FocusState private var editing: Bool
+
+    private func add() {
+        guard session.addWord(draft) else { return }
+        draft = ""
+        editing = true
+    }
+
+    var body: some View {
+        let canAdd = session.dictionaryEntry(draft) != nil
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Personal dictionary").font(.title2.bold())
+                Spacer()
+                if session.isPaused {
+                    Label("Dictation paused", systemImage: "pause.fill").foregroundStyle(.secondary)
+                }
+            }
+            Text("Claude and Codex use these spellings during cleanup when your speech sounds similar and the context fits.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                TextField("Word or phrase", text: $draft)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    .focused($editing).onSubmit(add)
+                Button("Add", action: add).disabled(!canAdd).buttonStyle(.borderedProminent)
+            }
+            Group {
+                if session.dictionary.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "book.closed").font(.title).foregroundStyle(.secondary)
+                        Text("No words yet").fontWeight(.medium)
+                        Text("Add names, technical terms, or phrases above.").foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(session.dictionary, id: \.self) { word in
+                                    HStack {
+                                        Text(verbatim: word).textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Button {
+                                            session.removeWord(word)
+                                        } label: {
+                                            Image(systemName: "trash").frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                                        .help("Delete \(word)").accessibilityLabel("Delete \(word)")
+                                    }.padding(.horizontal, 12).padding(.vertical, 6)
+                                    if word != session.dictionary.last { Divider().padding(.leading, 12) }
+                                }
+                            }
+                        }
+                        .onChange(of: session.dictionary.count) { old, new in
+                            if new > old, let first = session.dictionary.first { proxy.scrollTo(first, anchor: .top) }
+                        }
+                    }
+                }
+            }
+            .frame(height: 220)
+            .background(.background, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            HStack {
+                if !canAdd && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Already in your dictionary.")
+                } else if session.preferences.provider == .none {
+                    Text("Enable Claude or Codex in Settings to use these words.").font(.callout)
+                }
+                Spacer()
+                Button("Done", action: done)
+            }.foregroundStyle(.secondary)
+        }
+        .padding(22).frame(width: 460).fixedSize(horizontal: false, vertical: true)
+        .onAppear { editing = true }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var session: Session
     let catalog: Catalog
     let done: () -> Void
+    @State private var showLicense = false
+
+    private var recognitionHint: String {
+        if session.phase == .failed { return "Your choice applies when you reopen TypeAloud." }
+        if !session.recognitionStatus.isEmpty { return session.recognitionStatus + " Your audio is buffered locally." }
+        if session.phase == .retry { return "The recording has ended. You can still change text cleanup." }
+        if session.recognition == .parakeet { return "NVIDIA Parakeet recognizes English on this Mac. Switch to compare the same recording." }
+        return "Apple recognizes English on this Mac. Parakeet uses a 1.2 GB model downloaded once."
+    }
 
     var body: some View {
         let prefs = session.preferences
         VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Text("Speech recognition").font(.title2.bold())
+                Spacer()
+                if session.recognition == .parakeet {
+                    Button { showLicense = true } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(.plain).help("Parakeet license and attribution")
+                        .accessibilityLabel("Parakeet license and attribution")
+                        .popover(isPresented: $showLicense) {
+                            Text(RecognitionEngine.attribution).textSelection(.enabled).padding().frame(width: 350)
+                        }
+                }
+            }
+            Picker("Speech recognition", selection: $session.recognition) {
+                ForEach(RecognitionEngine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .disabled(![.starting, .recording, .failed].contains(session.phase))
+            Text(recognitionHint).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
             Text("Text cleanup").font(.title2.bold())
             Picker("Text cleanup", selection: $session.preferences.provider) {
                 ForEach(Provider.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented)
             if prefs.provider == .none {
-                Text("Paste Apple’s on-device transcript exactly as recognized. No text is sent to a cleanup service.")
+                Text("Paste the on-device transcript exactly as recognized. No text is sent to a cleanup service.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Only the transcript goes to \(prefs.provider.rawValue) for cleanup when you press Enter. Uses your signed-in CLI.")
+                Text("Pressing Return sends the transcript, prompt, and dictionary to \(prefs.provider.rawValue) through your signed-in CLI.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 12) {
                     GridRow {
@@ -155,8 +279,8 @@ struct SettingsView: View {
                     .accessibilityLabel("Cleanup prompt")
             }
             HStack {
-                if session.phase == .recording {
-                    Label("Still listening", systemImage: "waveform").foregroundStyle(.secondary)
+                if session.isPaused {
+                    Label("Dictation paused", systemImage: "pause.fill").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done", action: done).buttonStyle(.borderedProminent)
