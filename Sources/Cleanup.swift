@@ -9,7 +9,6 @@ struct Profile: Codable, Equatable {
     Edit the dictation for readability while keeping the speaker's words, voice, intent, and language. Fix punctuation, capitalization, and obvious recognition or grammar errors. Remove filler words and accidental repetitions. When the speaker clearly corrects themselves, keep the correction. Preserve names, numbers, technical terms, and code. Use paragraphs and lists where the speaker intended them. Never invent details, summarize, translate, or answer the speaker. Return only the finished text, with no commentary or enclosing quotes.
     """
     var model = ""
-    var effort = ""
     var prompt = defaultPrompt
 }
 
@@ -37,39 +36,6 @@ struct Preferences: Codable, Equatable {
     }
 }
 
-struct Catalog: Decodable {
-    struct Model: Decodable {
-        struct Level: Decodable { let effort: String }
-        let slug: String
-        let visibility: String?
-        let supported_reasoning_levels: [Level]?
-    }
-    let models: [Model]
-
-    static func local() -> Catalog {
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(filePath: $0) }
-            ?? URL.homeDirectory.appending(path: ".codex")
-        guard let data = try? Data(contentsOf: home.appending(path: "models_cache.json")),
-              let list = try? JSONDecoder().decode(Self.self, from: data) else { return Catalog(models: []) }
-        return list
-    }
-
-    func names(_ provider: Provider) -> [String] {
-        switch provider {
-        case .none: return []
-        case .claude: return ["sonnet", "haiku", "opus", "fable"]
-        case .codex: return models.filter { $0.visibility != "hide" }.map(\.slug)
-        }
-    }
-
-    func efforts(_ prefs: Preferences) -> [String] {
-        if prefs.provider == .claude { return ["low", "medium", "high", "xhigh", "max"] }
-        let levels = models.first { $0.slug == prefs.profile.model }?.supported_reasoning_levels
-        if let levels, !levels.isEmpty { return levels.map(\.effort) }
-        return ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
-    }
-}
-
 struct AppError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
@@ -79,6 +45,7 @@ struct AppError: LocalizedError {
 struct Cleanup {
     let preferences: Preferences
     var dictionary: [String] = []
+    var catalog: Catalog = .local()
     var executableOverride: URL? = nil
 
     private static let guardrail = """
@@ -87,7 +54,7 @@ struct Cleanup {
 
     func arguments() throws -> [String] {
         let profile = preferences.profile
-        let model = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = catalog.selection(preferences)
         var instructions = Self.guardrail + "\n" + profile.prompt
         if !dictionary.isEmpty {
             let entries = String(decoding: try JSONEncoder().encode(dictionary), as: UTF8.self)
@@ -110,13 +77,12 @@ struct Cleanup {
                     "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
                     "--disable", "shell_tool", "--disable", "apps", "--disable", "hooks",
                     "--disable", "multi_agent", "-c", "web_search=\"disabled\"",
-                    "-c", "developer_instructions=\(value)", "-o", "result.txt"]
-            if !profile.effort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(profile.effort)\""] }
+                    "-c", "developer_instructions=\(value)", "-o", "result.txt",
+                    "-c", #"model_reasoning_effort="low""#]
         case .claude:
             args = ["-p", "--output-format", "text", "--no-session-persistence", "--restricted",
                     "--strict-mcp-config", "--disable-slash-commands", "--tools", "",
-                    "--system-prompt", instructions]
-            if !profile.effort.isEmpty { args += ["--effort", profile.effort] }
+                    "--system-prompt", instructions, "--effort", "low"]
         }
         if !model.isEmpty { args += ["--model", model] }
         if preferences.provider == .codex { args.append("-") }
@@ -186,7 +152,7 @@ struct Cleanup {
         guard child.terminationStatus == 0,
               let result = try? String(contentsOf: output, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
               !result.isEmpty else {
-            throw AppError("\(provider.rawValue) failed. Check your login, model and reasoning, or choose None to paste the original.")
+            throw AppError("\(provider.rawValue) failed. Check your login and model, or choose None to paste the original.")
         }
         return result
     }

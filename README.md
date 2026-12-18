@@ -50,10 +50,12 @@ Core ML can take several seconds to prepare a model the first time. To download 
 ## Text cleanup
 
 - **None** is the default. Paste the selected recognizer's transcript directly.
-- **Codex** uses the signed-in Codex CLI. Choose a model from its local catalog or type a model ID.
-- **Claude** uses the signed-in Claude Code CLI. Choose an alias or type the full model ID.
+- **Codex** uses the signed-in Codex CLI.
+- **Claude** uses the signed-in Claude Code CLI.
 
-Install and sign in to the relevant CLI before using either provider. Model availability, reasoning levels and usage limits depend on your account and CLI version. Leave model and reasoning at their defaults to let the CLI select them. Each provider has its own editable prompt and Restore default button.
+Select a provider and use **Model** to choose a family. The menu shows the newest version of each family in the local CLI catalog, such as **Claude Opus 5.5**. Saved aliases and older model IDs follow the latest version in their family. If the catalog is unavailable, TypeAloud offers a built-in list. Both providers always use low reasoning effort.
+
+Install and sign in to the relevant CLI before using either provider. Model availability and usage limits depend on your account and CLI version. Each provider has its own model selection, editable prompt and Restore default button.
 
 If cleanup fails, press ⌘, to change the settings, then retry with Return. Select None to recover the original transcript without making another request.
 

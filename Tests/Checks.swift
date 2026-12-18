@@ -492,6 +492,53 @@ struct Checks {
         #expect(try Cleanup(preferences: restored.preferences, dictionary: restored.dictionary).arguments() == original)
     }
 
+    @Test func cleanupCatalog() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let directory = home.appending(path: "cache/model-catalog")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let claude = """
+        {"catalog":{"config":{"models":[
+            {"id":"claude-opus-5-2"},{"id":"claude-haiku-4-5-20251001"},
+            {"id":"claude-opus-5-10"},{"id":"claude-sonnet-5-5"},
+            {"id":"claude-opus-5"},{"id":"claude-haiku-5-5"}
+        ]}}}
+        """
+        let codex = """
+        {"models":[
+            {"slug":"gpt-6-sol"},{"slug":"gpt-6.3-astra"},{"slug":"gpt-6.10-sol"},
+            {"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra"},{"slug":"gpt-7-sol","visibility":"hide"},
+            {"slug":"gpt-reserve","visibility":"hide"},{"slug":"codex-auto-review","visibility":"hide"}
+        ]}
+        """
+        let cache = home.appending(path: "models_cache.json")
+        try Data(codex.utf8).write(to: cache)
+        try Data(claude.utf8).write(to: directory.appending(path: "account-cc.json"))
+        try Data("invalid".utf8).write(to: directory.appending(path: "broken-cc.json"))
+        let catalog = Catalog.load(claude: home, codex: home)
+        #expect(catalog.models(.none).isEmpty)
+        #expect(catalog.models(.claude).map(\.name) == ["Claude Opus 5.10", "Claude Haiku 5.5", "Claude Sonnet 5.5"])
+        #expect(catalog.models(.codex).map(\.name) == ["GPT-6.10 Sol", "GPT-6.3 Astra", "GPT Reserve", "Codex Auto Review"])
+        #expect(catalog.selection(Preferences(provider: .claude)) == "claude-sonnet-5-5")
+        let legacy = """
+        {"provider":"Claude","claude":{"model":"opus","effort":"max","prompt":"Keep lists."},
+        "codex":{"model":"gpt-6.2-sol","effort":"high","prompt":"Keep names."}}
+        """
+        var prefs = try JSONDecoder().decode(Preferences.self, from: Data(legacy.utf8))
+        #expect(prefs.claude.prompt == "Keep lists." && prefs.codex.prompt == "Keep names.")
+        #expect(catalog.selection(prefs) == "claude-opus-5-10")
+        prefs.profile.model = "claude-opus-5"
+        let args = try Cleanup(preferences: prefs, catalog: catalog).arguments()
+        #expect(args.suffix(4) == ["--effort", "low", "--model", "claude-opus-5-10"])
+        prefs.provider = .codex
+        let codexArgs = try Cleanup(preferences: prefs, catalog: catalog).arguments()
+        #expect(codexArgs.suffix(5) == ["-c", #"model_reasoning_effort="low""#, "--model", "gpt-6.10-sol", "-"])
+        try Data().write(to: cache)
+        let fallback = Catalog.load(claude: directory, codex: home)
+        #expect(fallback.models(.claude).contains { $0.family == "opus" && !$0.version.isEmpty })
+        #expect(!fallback.models(.codex).isEmpty)
+    }
+
     @Test @MainActor func checks() async throws {
         let suite = "TypeAloudTest-" + UUID().uuidString
         let store = UserDefaults(suiteName: suite)!
@@ -502,20 +549,21 @@ struct Checks {
         let unchanged = try await Cleanup(preferences: session.preferences).run(raw)
         #expect(unchanged == raw)
         session.preferences.provider = .codex
-        session.preferences.profile = Profile(model: "example", effort: "medium", prompt: "Edit / \"test\"\nnow.")
+        session.preferences.profile = Profile(model: "gpt-6.2-sol", prompt: "Edit / \"test\"\nnow.")
         let codex = session.preferences.profile
         session.preferences.provider = .claude
         #expect(session.preferences.profile == Profile())
         session.preferences.profile.model = "sonnet"
         let saved = Preferences.load(from: store)
         #expect(saved.codex == codex && saved.claude.model == "sonnet")
-        let args = try Cleanup(preferences: saved).arguments()
-        #expect(args.contains("--restricted") && args.contains("sonnet"))
-        #expect(!args.contains("example"))
+        let catalog = Catalog(claude: ["claude-sonnet-5-5"], codex: ["gpt-6.2-sol"])
+        let args = try Cleanup(preferences: saved, catalog: catalog).arguments()
+        #expect(args.contains("--restricted") && args.contains("claude-sonnet-5-5"))
+        #expect(!args.contains("gpt-6.2-sol"))
         session.preferences.provider = .codex
-        let codexArgs = try Cleanup(preferences: session.preferences).arguments()
-        #expect(codexArgs.contains("model_reasoning_effort=\"medium\""))
-        #expect(codexArgs.contains("read-only") && codexArgs.contains("example"))
+        let codexArgs = try Cleanup(preferences: session.preferences, catalog: catalog).arguments()
+        #expect(codexArgs.contains("model_reasoning_effort=\"low\""))
+        #expect(codexArgs.contains("read-only") && codexArgs.contains("gpt-6.2-sol"))
         session.recognition = .parakeet
         let restored = Session(destination: nil, store: store)
         #expect(restored.speech.selected == .parakeet)

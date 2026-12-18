@@ -184,7 +184,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let host: NSView
         switch kind {
         case .settings:
-            host = NSHostingView(rootView: SettingsView(session: session, catalog: Catalog.local(), done: done))
+            host = NSHostingView(rootView: SettingsView(session: session, done: done))
         case .dictionary:
             host = NSHostingView(rootView: DictionaryView(session: session, done: done))
         }

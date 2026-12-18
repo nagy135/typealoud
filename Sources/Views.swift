@@ -206,7 +206,6 @@ struct DictionaryView: View {
 
 struct SettingsView: View {
     @ObservedObject var session: Session
-    let catalog: Catalog
     let done: () -> Void
     @State private var showLicense = false
 
@@ -250,33 +249,15 @@ struct SettingsView: View {
             } else {
                 Text("Pressing Return sends the transcript, prompt, and dictionary to \(prefs.provider.rawValue) through your signed-in CLI.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 12) {
-                    GridRow {
-                        Text("Model")
-                        HStack {
-                            TextField("CLI default or model ID", text: $session.preferences.profile.model)
-                                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                            Menu("Choose") {
-                                Button("CLI default") { session.preferences.profile.model = "" }
-                                ForEach(catalog.names(prefs.provider), id: \.self) { model in
-                                    Button(model) { session.preferences.profile.model = model }
-                                }
-                            }.fixedSize()
-                        }
-                    }
-                    GridRow {
-                        Text("Reasoning")
-                        Picker("Reasoning", selection: $session.preferences.profile.effort) {
-                            Text("CLI default").tag("")
-                            ForEach(catalog.efforts(prefs), id: \.self) { Text($0.capitalized).tag($0) }
-                        }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                Picker("Model", selection: Binding(
+                    get: { session.catalog.selection(session.preferences) },
+                    set: { session.preferences.profile.model = $0 }
+                )) {
+                    ForEach(session.catalog.models(prefs.provider)) { model in
+                        Text(model.name).tag(model.id)
                     }
                 }
-                .onChange(of: prefs.profile.model) {
-                    if !catalog.efforts(session.preferences).contains(session.preferences.profile.effort) {
-                        session.preferences.profile.effort = ""
-                    }
-                }
+                .pickerStyle(.menu)
                 HStack {
                     Text("Cleanup prompt").fontWeight(.medium)
                     Spacer()

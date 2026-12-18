@@ -26,6 +26,7 @@ final class Session: ObservableObject {
             if !isPaused { configureRecognition() }
         }
     }
+    lazy var catalog = Catalog.local()
     @Published var preferences: Preferences { didSet { preferences.save(to: store) } }
     @Published var recognition: RecognitionEngine {
         didSet {
@@ -246,7 +247,7 @@ final class Session: ObservableObject {
         if config.provider != .none {
             phase = .cleaning
             do {
-                let output = try await Cleanup(preferences: config, dictionary: dictionary).run(raw)
+                let output = try await Cleanup(preferences: config, dictionary: dictionary, catalog: catalog).run(raw)
                 try Task.checkCancellation()
                 text = output
             } catch {
