@@ -70,12 +70,13 @@ enum RecognitionEngine: String, CaseIterable {
     case apple = "Apple"
     case parakeet = "Parakeet Unified"
 
-    func transcriber(live: Bool = true) -> SpeechTranscriber {
+    func transcriber(live: Bool = true, vocabulary: [String] = []) -> SpeechTranscriber {
         switch self {
         case .apple:
             SpeechTranscriber(locale: Locale(identifier: "en-US"), preset: .progressiveTranscription)
         case .parakeet:
-            SpeechTranscriber(model: ParakeetSpeechModel(variant: .unified), reportingOptions: live ? [.volatileResults] : [])
+            SpeechTranscriber(model: ParakeetSpeechModel(variant: .unified, vocabularyHints: vocabulary),
+                              reportingOptions: live ? [.volatileResults] : [])
         }
     }
 
@@ -111,6 +112,7 @@ final class Dictation {
     private var recognition: Task<String, Error>?
     private var analyzer: SpeechAnalyzer?
     private(set) var selected: RecognitionEngine = .apple
+    private(set) var vocabulary: [String] = []
     var onText: (String) -> Void = { _ in }
     var onAudio: (Float) -> Void = { _ in }
     var onReconnect: () -> Void = {}
@@ -192,8 +194,10 @@ final class Dictation {
         return feed
     }
 
-    func select(_ choice: RecognitionEngine) {
-        guard choice != selected else { return }
+    func select(_ choice: RecognitionEngine, vocabulary: [String] = []) {
+        let hints = choice == .parakeet ? vocabulary : []
+        guard choice != selected || hints != self.vocabulary else { return }
+        self.vocabulary = hints
         selected = choice
         guard let feed else { return }
         stopRecognition()
@@ -215,7 +219,7 @@ final class Dictation {
     }
 
     private func startRecognition(_ feed: AudioFeed, live: Bool = true) {
-        let transcriber = selected.transcriber(live: live)
+        let transcriber = selected.transcriber(live: live, vocabulary: vocabulary)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()

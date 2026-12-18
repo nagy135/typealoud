@@ -5,10 +5,10 @@ let package = Package(
     name: "TypeAloud",
     platforms: [.macOS(.v26)],
     dependencies: [
-        .package(url: "https://github.com/mattt/AnySpeechRecognizer.git", exact: "0.4.1")
+        .package(path: ".vendor/AnySpeechRecognizer")
     ],
     targets: [
         .executableTarget(name: "TypeAloud", dependencies: ["AnySpeechRecognizer"], path: "Sources"),
-        .testTarget(name: "TypeAloudTests", dependencies: ["TypeAloud"], path: "Tests")
+        .testTarget(name: "TypeAloudTests", dependencies: ["TypeAloud", "AnySpeechRecognizer"], path: "Tests")
     ]
 )

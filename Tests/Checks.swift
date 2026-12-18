@@ -384,6 +384,42 @@ struct Checks {
         session.speech.cancel()
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_PARAKEET"] == "1"))
+    @MainActor func vocabularyReplay() async throws {
+        let suite = "TypeAloudTest-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let session = Session(destination: nil, store: store)
+        session.recognition = .parakeet
+        let audio = try sample()
+        let feed = try session.speech.prepare()
+        defer { session.speech.cancel() }
+        let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 1024)!
+        while audio.framePosition < audio.length {
+            try audio.read(into: buffer)
+            try feed.push(buffer)
+        }
+        func waitForMeeting() async throws {
+            for _ in 0..<300 where !session.text.lowercased().contains("meeting") {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            try #require(session.text.lowercased().contains("meeting"))
+        }
+        try await waitForMeeting()
+        let frames = session.speech.recordedFrames
+        session.setEditorOpen(true)
+        session.addWord("MeetING")
+        session.setEditorOpen(false)
+        try await waitForMeeting()
+        #expect(session.text.contains("MeetING"))
+        session.setEditorOpen(true)
+        session.boostVocabulary = false
+        session.setEditorOpen(false)
+        let raw = try await session.speech.finish()
+        #expect(raw.contains("meeting") && !raw.contains("MeetING"))
+        #expect(session.speech.recordedFrames == frames)
+    }
+
     @Test @MainActor func cancelDuringStartup() async throws {
         let speech = Dictation()
         var received = false

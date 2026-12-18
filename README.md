@@ -61,7 +61,11 @@ If cleanup fails, press ⌘, to change the settings, then retry with Return. Sel
 
 Click the book beside Settings in the recorder. Type a word or phrase exactly as it should appear and press Return or click Add. Click the trash icon to delete an entry. Changes save immediately and apply to the current dictation. Done or Escape returns to the recorder and resumes dictation.
 
-Claude and Codex share the list. For example, adding `TypeAloud` helps cleanup recognize “type aloud” when you’re talking about the app. The model uses context to decide whether to make a correction. The live transcript and **None** mode stay unchanged.
+**Boost vocabulary in Parakeet** is on by default. Parakeet uses the list on this Mac for its live preview and final transcript, including when Text cleanup is **None**. To compare the same recording, dictate a sentence, open the book, flip the switch and close the dictionary. TypeAloud replays the buffered audio with the new setting. Apple recognition is unchanged.
+
+Parakeet considers alternative token scores from the audio before publishing a phrase. It favors complete entries such as `TypeAloud` over partial matches. Use entries that start with a letter and have at least three non-space characters. It can miss names if a spelling needs a different number of tokens, or pick an unwanted spelling for similar sounds. Delete the entry or disable boosting to compare.
+
+Claude and Codex still use all saved spellings during cleanup, independent of the switch. Once recording has ended, changes can affect a cleanup retry but cannot reprocess the audio.
 
 ## Data handling
 
@@ -71,9 +75,11 @@ TypeAloud uses the clipboard to send ⌘V to the original app and restores the p
 
 ## Development
 
+Use Make on a fresh checkout before running SwiftPM directly. It prepares a project-local copy of AnySpeechRecognizer 0.4.1 in `.vendor/` from a pinned Git revision. Edit `Patches/Parakeet.patch` and `Patches/VocabularyBoost.swift` to change the decoder integration and scoring. Make regenerates the local copy when those inputs change. The NVIDIA model files stay unchanged.
+
 - `make build` creates a signed app bundle in `.build`.
 - `make test` checks pausing and resuming capture, dictionary storage and prompt handling, settings, CLI behavior with local stubs, cancellation, clipboard handling and speech recognition using a synthesized recording. It needs the English speech assets and uses a private test clipboard.
-- `TEST_PARAKEET=1 make test` also exercises Parakeet at dictation start, short phrases, audio format changes, blank transcripts, live switching, replay and early Return. It downloads the model if needed.
+- `TEST_PARAKEET=1 make test` also exercises Parakeet at dictation start, short phrases, audio format changes, blank transcripts, live switching, dictionary replay and early Return. It downloads the model if needed.
 - `make install` builds and copies the app to your Applications folder.
 
 ## Acknowledgments

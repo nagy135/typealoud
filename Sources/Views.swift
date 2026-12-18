@@ -144,7 +144,8 @@ struct DictionaryView: View {
                     Label("Dictation paused", systemImage: "pause.fill").foregroundStyle(.secondary)
                 }
             }
-            Text("Claude and Codex use these spellings during cleanup when your speech sounds similar and the context fits.")
+            Toggle("Boost vocabulary in Parakeet", isOn: $session.boostVocabulary)
+            Text("Parakeet can favor these words as you speak, even with cleanup off. Claude and Codex always use this list during cleanup.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 TextField("Word or phrase", text: $draft)
@@ -191,8 +192,8 @@ struct DictionaryView: View {
             HStack {
                 if !canAdd && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("Already in your dictionary.")
-                } else if session.preferences.provider == .none {
-                    Text("Enable Claude or Codex in Settings to use these words.").font(.callout)
+                } else if session.preferences.provider == .none && (session.recognition != .parakeet || !session.boostVocabulary) {
+                    Text("Enable Parakeet boosting or text cleanup to use these words.").font(.callout)
                 }
                 Spacer()
                 Button("Done", action: done)

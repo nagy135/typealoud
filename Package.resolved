@@ -1,15 +1,6 @@
 {
-  "originHash" : "450ff9564575b4672b83c66b66b565fd908424d815b69302047ae2bafbd55abd",
+  "originHash" : "11f661b4ed741b96361f9f519d668dc1c543632f20f27f4eb0bde3a4cb02e7d1",
   "pins" : [
-    {
-      "identity" : "anyspeechrecognizer",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mattt/AnySpeechRecognizer.git",
-      "state" : {
-        "revision" : "9ad3ebae2fe2b86f0195d6b9f684469f05bb6ce1",
-        "version" : "0.4.1"
-      }
-    },
     {
       "identity" : "eventsource",
       "kind" : "remoteSourceControl",

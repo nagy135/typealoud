@@ -15,13 +15,22 @@ final class Session: ObservableObject {
     var elapsed: Int { speech.recordedFrames / 16_000 }
     private let store: UserDefaults
     @Published private(set) var dictionary: [String] {
-        didSet { store.set(dictionary, forKey: "dictionary") }
+        didSet {
+            store.set(dictionary, forKey: "dictionary")
+            if !isPaused { configureRecognition() }
+        }
+    }
+    @Published var boostVocabulary: Bool {
+        didSet {
+            store.set(boostVocabulary, forKey: "boostVocabulary")
+            if !isPaused { configureRecognition() }
+        }
     }
     @Published var preferences: Preferences { didSet { preferences.save(to: store) } }
     @Published var recognition: RecognitionEngine {
         didSet {
             store.set(recognition.rawValue, forKey: "recognition")
-            speech.select(recognition)
+            configureRecognition()
         }
     }
     @Published private(set) var recognitionStatus = ""
@@ -65,10 +74,11 @@ final class Session: ObservableObject {
         self.speech = speech
         self.store = store
         dictionary = store.stringArray(forKey: "dictionary") ?? []
+        boostVocabulary = store.object(forKey: "boostVocabulary") as? Bool ?? true
         preferences = Preferences.load(from: store)
         recognition = store.string(forKey: "recognition").flatMap(RecognitionEngine.init(rawValue:)) ?? .apple
         self.destination = destination
-        speech.select(recognition)
+        configureRecognition()
         speech.onStatus = { [weak self] value in self?.recognitionStatus = value }
         speech.onText = { [weak self] value in self?.text = value }
         speech.onReconnect = { [weak self] in
@@ -93,12 +103,18 @@ final class Session: ObservableObject {
         speech.onError = { [weak self] error in self?.fail(error) }
     }
 
+    private func configureRecognition() {
+        speech.select(recognition, vocabulary: boostVocabulary ? dictionary : [])
+    }
+
     func setEditorOpen(_ open: Bool) {
         guard !closed, !disconnected, phase == .starting || phase == .recording,
               isPaused != open else { return }
         isPaused = open
         reconnecting = !open && phase == .recording
         levels = [Float](repeating: 0, count: 48)
+        // Replay once after a batch of dictionary edits, before the microphone resumes.
+        if !open { configureRecognition() }
         speech.microphone.setPaused(open)
     }
 
