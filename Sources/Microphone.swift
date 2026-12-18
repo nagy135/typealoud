@@ -1,58 +1,98 @@
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import OSLog
+
+typealias MicrophoneTap = @Sendable (AVAudioPCMBuffer) -> Void
 
 @MainActor
 protocol MicrophoneInput: AnyObject {
     var isRunning: Bool { get }
     var isBluetooth: Bool { get }
-    func start(tap: @escaping AVAudioNodeTapBlock) throws
+    func start(tap: @escaping MicrophoneTap) throws
     func stop()
 }
 
 @MainActor
 final class SystemMicrophone: MicrophoneInput {
-    private var engine: AVAudioEngine?
-    private var tapped: AVAudioInputNode?
-    var isRunning: Bool { engine?.isRunning == true }
+    private var queue: AudioQueueRef?
+    // Disposal waits for callbacks, so these must never run on the main queue.
+    private let callbacks = DispatchQueue(label: "com.nagy135.typealoud.input", qos: .userInitiated)
+
+    var isRunning: Bool {
+        guard let queue else { return false }
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: running))
+        return AudioQueueGetProperty(queue, kAudioQueueProperty_IsRunning, &running, &size) == noErr && running != 0
+    }
+
     var isBluetooth: Bool {
         guard let input = AVCaptureDevice.default(for: .audio) else { return true }
         let transport = UInt32(bitPattern: input.transportType)
         return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
-    func start(tap: @escaping AVAudioNodeTapBlock) throws {
-        // An interrupted engine can retain the previous route's input format.
-        let engine = AVAudioEngine()
-        self.engine = engine
-        let node = engine.inputNode
-        let format = node.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else {
-            throw AppError("No audio input. Connect a microphone and try again.")
+    func start(tap: @escaping MicrophoneTap) throws {
+        // Capture input only. Bluetooth can change the playback format when
+        // the headset mic opens, which interrupted the old duplex engine.
+        let format = try Dictation.inputFormat()
+        var description = format.streamDescription.pointee
+        // AudioQueue requires interleaved PCM. The layout is identical for mono.
+        description.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
+        var input: AudioQueueRef?
+        try check(AudioQueueNewInputWithDispatchQueue(&input, &description, 0, callbacks,
+                                                       Self.callback(format: format, tap: tap)))
+        guard let input else { throw AppError("Cannot create the microphone queue.") }
+        queue = input
+        do {
+            // Five 20 ms buffers at 16 kHz. Deliver each as soon as it fills.
+            for _ in 0..<5 {
+                var buffer: AudioQueueBufferRef?
+                try check(AudioQueueAllocateBuffer(input, 320 * description.mBytesPerFrame, &buffer))
+                guard let buffer else { throw AppError("Cannot allocate the microphone buffer.") }
+                try check(AudioQueueEnqueueBuffer(input, buffer, 0, nil))
+            }
+            try check(AudioQueueStart(input, nil))
+        } catch {
+            stop()
+            throw error
         }
-        // Bluetooth can renegotiate the format between querying the device and starting it.
-        node.installTap(onBus: 0, bufferSize: 1024, format: nil, block: tap)
-        tapped = node
-        engine.prepare()
-        try engine.start()
+    }
+
+    private func check(_ status: OSStatus) throws {
+        if status != noErr { throw AppError("Cannot start microphone input (\(status)).") }
+    }
+
+    nonisolated private static func callback(format: AVAudioFormat, tap: @escaping MicrophoneTap)
+        -> AudioQueueInputCallbackBlock {
+        { queue, buffer, _, _, _ in
+            defer { AudioQueueEnqueueBuffer(queue, buffer, 0, nil) }
+            let bytes = buffer.pointee.mAudioDataByteSize
+            let frames = bytes / UInt32(MemoryLayout<Int16>.stride)
+            guard frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+                  let samples = pcm.int16ChannelData else { return }
+            // The queue reuses this memory as soon as the buffer is enqueued.
+            pcm.frameLength = frames
+            samples[0].update(from: buffer.pointee.mAudioData.assumingMemoryBound(to: Int16.self), count: Int(frames))
+            tap(pcm)
+        }
     }
 
     func stop() {
-        engine?.stop()
-        tapped?.removeTap(onBus: 0)
-        tapped = nil
-        engine = nil
+        guard let queue else { return }
+        self.queue = nil
+        AudioQueueStop(queue, true)
+        AudioQueueDispose(queue, true)
     }
 }
 
-// A route change can stop AVAudioEngine without failing start(). A running engine
-// can also stop delivering buffers. Monitor both, independent of sound level.
+// Monitor both a stopped queue and a running queue that no longer delivers buffers.
 @MainActor
 final class Microphone {
     private let device: any MicrophoneInput
     private let log = Logger(subsystem: "com.nagy135.typealoud", category: "Microphone")
     private var monitor: Task<Void, Never>?
-    private var tap: AVAudioNodeTapBlock?
+    private var tap: MicrophoneTap?
     private var lastBuffer = ContinuousClock.now
     private var paused = false
     private var retries = 0
@@ -68,7 +108,7 @@ final class Microphone {
         self.device = device
     }
 
-    func start(tap: @escaping AVAudioNodeTapBlock) {
+    func start(tap: @escaping MicrophoneTap) {
         self.tap = tap
         if !paused { activate() }
     }
@@ -98,12 +138,12 @@ final class Microphone {
         consecutiveFrames = 0
         nonzeroBuffers = 0
         ready = false
-        bluetooth = device.isBluetooth
         connectedAt = .now
         do {
             try device.start(tap: tap)
+            bluetooth = device.isBluetooth
         } catch {
-            log.warning("Microphone start failed, retrying")
+            log.warning("Microphone start failed, retrying: \(error.localizedDescription)")
             device.stop()
         }
         lastBuffer = .now
@@ -125,10 +165,10 @@ final class Microphone {
         // Bluetooth can deliver digital silence while switching to the headset
         // profile. Require consecutive live buffers, even below the meter floor.
         nonzeroBuffers = nonzero ? nonzeroBuffers + 1 : 0
-        let settled = !bluetooth || consecutiveFrames >= 5_120 // 320 ms at 16 kHz
+        let live = bluetooth ? consecutiveFrames >= 5_120 && nonzeroBuffers >= 2 : nonzero
         // Noise gates can output exact zeros until the user speaks. Allow a
         // sustained stream in that case, never a timer without input.
-        ready = (settled && nonzeroBuffers >= 2) || consecutiveFrames >= 24_000
+        ready = live || consecutiveFrames >= 24_000
         return ready
     }
 
@@ -136,7 +176,7 @@ final class Microphone {
         guard !paused, tap != nil, !device.isRunning || now - lastBuffer > .seconds(2) else { return }
         if retries >= 3 {
             stop()
-            failed(AppError("No audio is arriving. Check the microphone in System Settings → Sound → Input, then reopen TypeAloud."))
+            failed(AppError("No audio is arriving. Check the microphone in System Settings → Sound → Input, then start a new dictation."))
             return
         }
         retries += 1

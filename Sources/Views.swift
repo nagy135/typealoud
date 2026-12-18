@@ -210,7 +210,7 @@ struct SettingsView: View {
     @State private var showLicense = false
 
     private var recognitionHint: String {
-        if session.phase == .failed { return "Your choice applies when you reopen TypeAloud." }
+        if session.phase == .failed { return "Your choice applies to the next dictation." }
         if !session.recognitionStatus.isEmpty { return session.recognitionStatus + " Your audio is buffered locally." }
         if session.phase == .retry { return "The recording has ended. You can still change text cleanup." }
         if session.recognition == .parakeet { return "NVIDIA Parakeet recognizes English on this Mac. Switch to compare the same recording." }

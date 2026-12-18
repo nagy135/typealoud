@@ -7,16 +7,16 @@ import Testing
     var isRunning = false
     var isBluetooth = false
     var starts = 0
-    private var tap: AVAudioNodeTapBlock?
+    private var tap: MicrophoneTap?
 
-    func start(tap: @escaping AVAudioNodeTapBlock) throws {
+    func start(tap: @escaping MicrophoneTap) throws {
         starts += 1
         self.tap = tap
         isRunning = true
     }
 
     func send(_ buffer: AVAudioPCMBuffer) {
-        tap?(buffer, AVAudioTime(sampleTime: 0, atRate: buffer.format.sampleRate))
+        tap?(buffer)
     }
 
     func play(_ audio: AVAudioFile) throws {
@@ -56,7 +56,7 @@ struct Checks {
         var failed = false
         mic.reconnecting = { retries += 1 }
         mic.failed = { _ in failed = true }
-        mic.start { _, _ in }
+        mic.start { _ in }
         mic.received(frames: 1024, nonzero: true)
         device.isRunning = false
         mic.check()
@@ -74,7 +74,7 @@ struct Checks {
         #expect(failed && !device.isRunning && retries == 5)
         mic.check()
         #expect(device.starts == 6)
-        mic.start { _, _ in }
+        mic.start { _ in }
         mic.stop()
         mic.check()
         #expect(!device.isRunning && device.starts == 7)
@@ -83,9 +83,9 @@ struct Checks {
     @Test @MainActor func inputReadiness() {
         let device = TestMicrophone()
         let mic = Microphone(device: device)
-        mic.start { _, _ in }
+        mic.start { _ in }
         defer { mic.stop() }
-        #expect(!mic.received(frames: 1024, nonzero: true))
+        #expect(!mic.received(frames: 1024, nonzero: false))
         #expect(mic.received(frames: 1024, nonzero: true))
         let oldInput = ContinuousClock.now
         device.isBluetooth = true
@@ -136,35 +136,32 @@ struct Checks {
         let audio = try sample()
         try speech.startCapture()
         defer { speech.cancel() }
-        // Recreate the 238 ms of silence supplied by the Bluetooth driver.
-        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
-        func send(_ frames: AVAudioFrameCount, sample: Float = 0) async throws {
-            let goal = speech.recordedFrames + Int(frames)
-            buffer.frameLength = frames
-            buffer.floatChannelData![0].initialize(repeating: sample, count: Int(frames))
+        // Match AudioQueue's 20 ms, 16 kHz Int16 packets. Each delivery owns its samples.
+        let format = try Dictation.inputFormat()
+        func send(_ sample: Int16 = 0) async throws {
+            let goal = speech.recordedFrames + 320
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320)!
+            buffer.frameLength = 320
+            buffer.int16ChannelData![0].initialize(repeating: sample, count: 320)
             device.send(buffer)
             for _ in 0..<100 where speech.recordedFrames < goal {
                 try await Task.sleep(for: .milliseconds(5))
             }
             try #require(speech.recordedFrames == goal)
         }
-        for size: AVAudioFrameCount in [1024, 1024, 1024, 736] {
-            try await send(size)
-            #expect(!session.isListening && session.phase == .starting)
-        }
-        // An isolated blip is insufficient. Real room noise can be below the meter floor.
-        try await send(1024, sample: 0.0001)
-        try await send(1024)
-        try await send(1024, sample: 0.0001)
-        #expect(!session.isListening)
-        try await send(1024, sample: 0.0001)
+        // Silent startup, then an isolated blip. The 320 ms boundary alone isn't enough.
+        for _ in 0..<14 { try await send() }
+        try await send(1)
+        try await send()
+        try await send(-1)
+        #expect(!session.isListening && session.phase == .starting)
+        try await send(1)
         #expect(session.isListening && session.placeholder == "Speak now")
         #expect(!speech.hasSignal)
         session.setEditorOpen(true)
         #expect(!session.isListening)
         session.setEditorOpen(false)
-        try await send(1024)
+        try await send()
         #expect(!session.isListening && session.reconnecting)
         // Speech that starts before the cue still goes to Parakeet in full.
         try device.play(audio)
@@ -174,6 +171,45 @@ struct Checks {
         #expect(text.hasPrefix("please move") && text.contains("team"))
     }
 
+    @Test @MainActor func queueInputLevels() async throws {
+        let format = try Dictation.inputFormat()
+        let feed = AudioFeed(output: format)
+        for sample: Int16 in [0, -1, .min] {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320)!
+            buffer.frameLength = 320
+            buffer.int16ChannelData![0].initialize(repeating: sample, count: 320)
+            try feed.push(buffer)
+        }
+        feed.end()
+        var chunks: [AudioFeed.Chunk] = []
+        for await chunk in feed.stream { chunks.append(chunk) }
+        #expect(chunks.map(\.frames) == [320, 320, 320])
+        #expect(chunks.map(\.nonzero) == [false, true, true])
+        #expect(chunks.map(\.level) == [0, 0, 1])
+    }
+
+    @Test @MainActor func consecutiveDictations() throws {
+        let suite = "TypeAloudTest-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let device = TestMicrophone()
+        var closed = 0
+        for count in 1...2 {
+            let speech = Dictation(microphone: Microphone(device: device))
+            let session = Session(destination: nil, store: store, speech: speech)
+            session.onClose = { closed += 1 }
+            #expect(!device.isRunning && session.text.isEmpty && session.phase == .starting)
+            var capturingAtLoad = false
+            speech.onStatus = { _ in capturingAtLoad = device.isRunning }
+            try speech.startCapture()
+            #expect(capturingAtLoad && device.starts == count)
+            speech.onText("Draft")
+            session.cancel()
+            session.cancel()
+            #expect(!device.isRunning && closed == count)
+        }
+    }
+
     @Test @MainActor func pauseDuringStartupAndCancel() throws {
         let suite = "TypeAloudTest-" + UUID().uuidString
         let store = UserDefaults(suiteName: suite)!
@@ -181,7 +217,6 @@ struct Checks {
         let device = TestMicrophone()
         let speech = Dictation(microphone: Microphone(device: device))
         let session = Session(destination: nil, store: store, speech: speech)
-        session.quit = {}
         session.setEditorOpen(true)
         try speech.startCapture()
         #expect(session.isPaused && !device.isRunning && device.starts == 0)
@@ -515,7 +550,7 @@ struct Checks {
         }
         print("PASS  Real SpeechAnalyzer stream, finalization and missing destination fallback")
         var dismissed = false
-        session.quit = { dismissed = true }
+        session.onClose = { dismissed = true }
         session.cancel()
         #expect(dismissed)
         print("PASS  Dismissal")

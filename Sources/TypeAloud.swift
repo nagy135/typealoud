@@ -1,4 +1,5 @@
 import SwiftUI
+import OSLog
 
 final class RecorderPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -7,11 +8,14 @@ final class RecorderPanel: NSPanel {
 @main
 @MainActor
 final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var destination: Destination?
+    private var statusItem: NSStatusItem!
+    private lazy var shortcut = Shortcut { [weak self] in self?.startDictation() }
+    private var quitting = false
     private var recorder: RecorderPanel!
     private enum Editor: String { case settings = "Settings", dictionary = "Dictionary" }
     private var editor: NSWindow?
     private var session: Session!
+    private var active = false
     private var keys: Any?
 
     static func main() {
@@ -29,7 +33,6 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             dispatchMain()
         }
-        delegate.destination = Destination.capture()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
@@ -37,23 +40,34 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task {
-            // Launchers such as Raycast may still be dismissing their own panel.
-            for _ in 0..<12 where destination == nil {
-                destination = Destination.capture()
-                if destination == nil { try? await Task.sleep(for: .milliseconds(35)) }
-            }
-            setup()
-            session.start()
+        setupRecorder()
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "TypeAloud")
+        let menu = NSMenu()
+        let start = menu.addItem(withTitle: "Start Dictation", action: #selector(startDictation), keyEquivalent: "")
+        start.target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit TypeAloud", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+
+        let result = shortcut.register()
+        let log = Logger(subsystem: "com.nagy135.typealoud", category: "Shortcut")
+        if result == 0 {
+            start.keyEquivalent = "s"
+            start.keyEquivalentModifierMask = [.command, .option, .shift]
+            statusItem.button?.toolTip = "TypeAloud (⌥⇧⌘S)"
+            log.notice("Dictation shortcut registered")
+        } else {
+            log.error("Dictation shortcut registration failed (\(result))")
+            statusItem.button?.toolTip = "TypeAloud — shortcut unavailable"
+            let alert = NSAlert()
+            alert.messageText = "TypeAloud couldn’t register ⌥⇧⌘S"
+            alert.informativeText = "Check for another app using this shortcut, then relaunch TypeAloud. You can still start dictation from the waveform menu."
+            alert.runModal()
         }
     }
 
-    func setup() {
-        session = Session(destination: destination)
-        session.showSettings = { [weak self] in self?.open(.settings) }
-        session.showDictionary = { [weak self] in self?.open(.dictionary) }
-        session.present = { [weak self] in self?.present() }
-        session.hide = { [weak self] in self?.recorder.orderOut(nil) }
+    private func setupRecorder() {
         let menu = NSMenu()
         let edit = NSMenu(title: "Edit")
         for (title, action, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"),
@@ -80,12 +94,51 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recorder.hidesOnDeactivate = false
         recorder.isMovableByWindowBackground = true
         recorder.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        recorder.contentView = NSHostingView(rootView: RecorderView(session: session))
+        prepareSession()
         recorder.center()
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handle(event) == true ? nil : event
         }
+    }
+
+    // Build the next recorder while idle. No audio device or recognizer is started here.
+    private func prepareSession() {
+        session = Session(destination: nil)
+        session.showSettings = { [weak self] in self?.open(.settings) }
+        session.showDictionary = { [weak self] in self?.open(.dictionary) }
+        session.present = { [weak self] in self?.present() }
+        session.hide = { [weak self] in self?.recorder.orderOut(nil) }
+        session.onClose = { [weak self] in self?.endDictation() }
+        recorder.contentView = NSHostingView(rootView: RecorderView(session: session))
+    }
+
+    @objc private func startDictation() {
+        guard !quitting else { return }
+        if active {
+            if recorder.isVisible { present() }
+            return
+        }
+        active = true
+        session.start()
         present()
+    }
+
+    private func endDictation() {
+        active = false
+        if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+        else { prepareSession() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard active, let session else { return .terminateNow }
+        quitting = true
+        // Let cancellation clean up the CLI or restore a paste in progress.
+        Task { session.cancel() }
+        return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        shortcut.unregister()
     }
 
     private func present() {
@@ -94,16 +147,13 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if recorder != nil, session.phase != .pasting { present() }
+        if recorder?.isVisible == true { present() }
         return false
     }
 
     private func handle(_ event: NSEvent) -> Bool {
+        guard active, recorder.isVisible else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if mods == .command && event.charactersIgnoringModifiers == "q" {
-            session.cancel()
-            return true
-        }
         if mods == .command && event.charactersIgnoringModifiers == "," {
             open(.settings)
             return true
@@ -123,7 +173,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func open(_ kind: Editor) {
-        guard session.canConfigure else { return }
+        guard active, session.canConfigure else { return }
         let title = "TypeAloud " + kind.rawValue
         if let editor, editor.title == title { editor.makeKeyAndOrderFront(nil); return }
         session.setEditorOpen(true)

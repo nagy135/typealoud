@@ -1,14 +1,17 @@
 # TypeAloud
 
-Launch TypeAloud from Raycast while editing text on your Mac. The recorder follows your Mac’s light or dark appearance and shows microphone and speech model status during startup. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. TypeAloud remembers the app you were using and exits after each dictation.
+Open TypeAloud once. It stays in the menu bar with the microphone off. In any text field, press **⌘⌥⇧S** (Command + Option + Shift + S) to start dictating. The waveform menu also offers **Start Dictation** and **Quit TypeAloud**.
+
+TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. Each dictation uses the app you were in when you pressed the shortcut.
 
 | Key | In the recorder |
 | --- | --- |
 | Return | Finish the transcript, run the selected cleanup if any, then paste |
 | Escape | Cancel without pasting, including while waiting for cleanup |
+| ⌘Q | Quit TypeAloud and release the global shortcut |
 | ⌘, | Open Settings and pause dictation |
 
-Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. TypeAloud registers no global shortcuts.
+Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. After a paste or cancellation, TypeAloud returns to the menu bar. Pressing the shortcut during recording brings the existing recorder forward.
 
 ## Install
 
@@ -20,7 +23,7 @@ cd typealoud
 make install
 ```
 
-This installs and registers `~/Applications/TypeAloud.app`. In Raycast, assign a hotkey to the application itself. You can also launch it with `open -a TypeAloud`.
+This installs and registers `~/Applications/TypeAloud.app`. Launch it from Raycast or with `open -a TypeAloud`. If you assign a launch shortcut in Raycast, use a different combination and leave ⌘⌥⇧S free for dictation. Opening the app alone never starts recording. Quit and reopen after installing an update.
 
 On first use, grant Microphone access. macOS may download the English (US) speech model. Automatic paste requires Accessibility access in System Settings → Privacy & Security. After granting access, return to the recorder and press Return again. Copy is available if you prefer to paste manually.
 
@@ -34,9 +37,9 @@ Without a configured identity, new installations use ad hoc signing and macOS ca
 
 Press ⌘, while recording and select **Apple** (the default) or **Parakeet Unified**. Switching transcribes the current recording again with the new engine and remembers your selection. To compare raw transcripts, choose **None** under Text cleanup.
 
-Parakeet downloads about 1.2 GB of verified model files from Hugging Face once. The files stay on disk. TypeAloud loads the selected engine on launch, buffers your words while it loads, and waits for the final transcript if you press Return early. No background service runs between dictations.
+Parakeet downloads about 1.2 GB of verified model files from Hugging Face once. The files stay on disk. TypeAloud loads the selected engine after starting microphone capture, buffers your words while it loads, and waits for the final transcript if you press Return early.
 
-TypeAloud buffers audio from the first frame while it checks the input. The red dot appears after two consecutive buffers with sound, including faint room noise. Bluetooth inputs also get at least 320 ms of audio to settle. Some microphones filter quiet rooms to complete silence, so the dot also appears after 1.5 seconds of continuous input. This is an estimate of readiness. A muted microphone can still deliver silence.
+TypeAloud uses an input-only AudioQueue to capture 20 ms chunks of 16 kHz mono audio. It buffers audio from the first frame while it checks the input. The red dot appears on the first buffer with sound, including faint room noise. Bluetooth inputs require two consecutive buffers with sound and at least 320 ms of audio to settle. Some microphones filter quiet rooms to complete silence, so the dot also appears after 1.5 seconds of continuous input. This is an estimate of readiness. A muted microphone can still deliver silence.
 
 The timer counts received audio. If a microphone disconnects or stops delivering audio, TypeAloud pauses the timer and tries to reconnect up to three times. Once the recorder says **Listening** again, repeat anything said during the gap.
 
@@ -70,7 +73,7 @@ TypeAloud uses the clipboard to send ⌘V to the original app and restores the p
 
 - `make build` creates a signed app bundle in `.build`.
 - `make test` checks pausing and resuming capture, dictionary storage and prompt handling, settings, CLI behavior with local stubs, cancellation, clipboard handling and speech recognition using a synthesized recording. It needs the English speech assets and uses a private test clipboard.
-- `TEST_PARAKEET=1 make test` also exercises Parakeet on launch, short phrases, audio format changes, blank transcripts, live switching, replay and early Return. It downloads the model if needed.
+- `TEST_PARAKEET=1 make test` also exercises Parakeet at dictation start, short phrases, audio format changes, blank transcripts, live switching, replay and early Return. It downloads the model if needed.
 - `make install` builds and copies the app to your Applications folder.
 
 ## Acknowledgments

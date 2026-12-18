@@ -49,13 +49,13 @@ final class Session: ObservableObject {
         return nil
     }
 
-    let destination: Destination?
+    @Published private(set) var destination: Destination?
     let speech: Dictation
     var showDictionary: () -> Void = {}
     var showSettings: () -> Void = {}
     var present: () -> Void = {}
     var hide: () -> Void = {}
-    var quit: () -> Void = { NSApp.terminate(nil) }
+    var onClose: () -> Void = {}
     private var work: Task<Void, Never>?
     private var raw = ""
     private var askedForAccess = false
@@ -152,11 +152,17 @@ final class Session: ObservableObject {
     }
 
     func start() {
-        work = Task {
-            do {
-                try await speech.start()
-            } catch { if !Task.isCancelled { fail(error) } }
+        // Start the tap before the synchronous Accessibility query and before showing the panel.
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+            do { try speech.startCapture() } catch { fail(error) }
+        } else {
+            work = Task {
+                do {
+                    try await speech.start()
+                } catch { if !Task.isCancelled { fail(error) } }
+            }
         }
+        destination = Destination.capture()
     }
 
     private func fail(_ error: Error) {
@@ -175,11 +181,11 @@ final class Session: ObservableObject {
         speech.cancel()
         hide()
         if let app = destination?.app, !app.isTerminated { app.activate(options: []) }
-        if phase == .cleaning, let work {
-            // Give the cancelled task a turn to stop the CLI and delete its temporary files.
-            Task { await work.value; quit() }
+        if (phase == .cleaning || phase == .pasting), let work {
+            // Wait for CLI cleanup or clipboard restoration before allowing a new session.
+            Task { await work.value; onClose() }
         } else {
-            quit()
+            onClose()
         }
     }
 
@@ -202,7 +208,7 @@ final class Session: ObservableObject {
                     raw = try await speech.finish()
                     try Task.checkCancellation()
                     guard phase == .finishing else { return }
-                    if raw.isEmpty { fail(AppError("No speech detected. Reopen TypeAloud to try again.")); return }
+                    if raw.isEmpty { fail(AppError("No speech detected. Close and start a new dictation.")); return }
                     await process()
                 } catch { if !Task.isCancelled { fail(error) } }
             }
@@ -260,7 +266,9 @@ final class Session: ObservableObject {
         hide()
         do {
             try await destination.paste(text)
-            quit()
+            guard !closed else { return }
+            closed = true
+            onClose()
         } catch {
             guard !closed else { return }
             detail = error.localizedDescription

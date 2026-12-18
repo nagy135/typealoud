@@ -1,9 +1,8 @@
 import AVFoundation
-import Accelerate
 import AnySpeechRecognizer
 import OSLog
 
-// The engine's tap owns one converter and only hands off newly allocated buffers.
+// A serial microphone callback hands off one owned PCM buffer per chunk.
 final class AudioFeed: @unchecked Sendable {
     struct Chunk: Sendable {
         let input: AnalyzerInput
@@ -27,14 +26,24 @@ final class AudioFeed: @unchecked Sendable {
     func push(_ buffer: AVAudioPCMBuffer) throws {
         let capturedAt = ContinuousClock.now
         guard buffer.frameLength > 0 else { return }
+        let pcm = buffer.format == output ? buffer : try convert(buffer)
+        guard pcm.frameLength > 0, let samples = pcm.int16ChannelData else { return }
+        var energy: Float = 0
+        for sample in UnsafeBufferPointer(start: samples[0], count: Int(pcm.frameLength)) {
+            let value = Float(sample)
+            energy += value * value
+        }
+        let rms = sqrt(energy / Float(pcm.frameLength)) / 32768
+        let level = min(1, max(0, (20 * log10(max(0.00001, rms)) + 58) / 50))
+        continuation.yield(Chunk(input: AnalyzerInput(buffer: pcm), frames: Int(pcm.frameLength),
+                                 level: level, nonzero: energy > 0, capturedAt: capturedAt))
+    }
+
+    private func convert(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
         if converter?.inputFormat != buffer.format {
             converter = AVAudioConverter(from: buffer.format, to: output)
         }
         guard let converter else { throw AppError("Cannot convert this microphone's audio format.") }
-        var rms: Float = 0
-        if let samples = buffer.floatChannelData, buffer.frameLength > 0 {
-            vDSP_rmsqv(samples[0], 1, &rms, vDSP_Length(buffer.frameLength))
-        }
         let frames = ceil(Double(buffer.frameLength) * output.sampleRate / buffer.format.sampleRate)
         guard let converted = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(frames) + 32)
         else { throw AppError("Cannot allocate the speech buffer.") }
@@ -51,11 +60,7 @@ final class AudioFeed: @unchecked Sendable {
         }
         if let error { throw error }
         guard status != .error else { throw AppError("Audio conversion failed.") }
-        guard converted.frameLength > 0 else { return }
-        let level = min(1, max(0, (20 * log10(max(0.00001, rms)) + 58) / 50))
-        continuation.yield(Chunk(input: AnalyzerInput(buffer: converted),
-                                 frames: Int(converted.frameLength), level: level,
-                                 nonzero: rms > 0, capturedAt: capturedAt))
+        return converted
     }
 
     func end() { continuation.finish() }
@@ -119,25 +124,26 @@ final class Dictation {
 
     func start() async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            throw AppError("Allow microphone access in System Settings → Privacy & Security → Microphone, then reopen TypeAloud.")
+            throw AppError("Allow microphone access in System Settings → Privacy & Security → Microphone, then start a new dictation.")
         }
         try Task.checkCancellation()
         try startCapture()
     }
 
     func startCapture() throws {
-        let feed = try prepare()
+        let feed = try makeFeed()
         microphone.reconnecting = { [weak self] in self?.onReconnect() }
         microphone.failed = { [weak self] error in
             guard let self else { return }
             if hasSignal { onDisconnect() } else { onError(error) }
         }
         microphone.start(tap: Self.tap(feed, owner: self))
+        startRecognition(feed)
     }
 
     // Create the closure outside MainActor so the audio thread never hops executors synchronously.
-    nonisolated private static func tap(_ feed: AudioFeed, owner: Dictation) -> AVAudioNodeTapBlock {
-        { [weak owner] buffer, _ in
+    nonisolated private static func tap(_ feed: AudioFeed, owner: Dictation) -> MicrophoneTap {
+        { [weak owner] buffer in
             do {
                 try feed.push(buffer)
             } catch {
@@ -157,9 +163,14 @@ final class Dictation {
     }
 
     func prepare() throws -> AudioFeed {
+        let feed = try makeFeed()
+        startRecognition(feed)
+        return feed
+    }
+
+    private func makeFeed() throws -> AudioFeed {
         let feed = AudioFeed(output: try Self.inputFormat())
         self.feed = feed
-        startRecognition(feed)
         pump = Task { [weak self, stream = feed.stream] in
             for await buffer in stream {
                 guard let self, !Task.isCancelled else { return }
