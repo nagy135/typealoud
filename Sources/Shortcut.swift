@@ -6,6 +6,7 @@ final class Shortcut {
     private nonisolated static let signature: OSType = 0x5459414C // TYAL
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private var isPressed = false
     private let perform: () -> Void
 
     init(perform: @escaping () -> Void) {
@@ -14,10 +15,18 @@ final class Shortcut {
 
     isolated deinit { unregister() }
 
+    func setPressed(_ pressed: Bool) {
+        guard pressed != isPressed else { return }
+        isPressed = pressed
+        if pressed { perform() }
+    }
+
     func register() -> OSStatus {
         guard key == nil else { return noErr }
         let target = GetApplicationEventTarget()
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let status = InstallEventHandler(target, { _, event, context in
             var id = EventHotKeyID()
             guard let context,
@@ -25,9 +34,10 @@ final class Shortcut {
                                     nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
                   id.signature == Shortcut.signature, id.id == 1 else { return OSStatus(eventNotHandledErr) }
             let shortcut = Unmanaged<Shortcut>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { shortcut.perform() }
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+            MainActor.assumeIsolated { shortcut.setPressed(pressed) }
             return noErr
-        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, types.count, types, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return status }
         let id = EventHotKeyID(signature: Self.signature, id: 1)
         let result = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | optionKey | shiftKey),
@@ -41,5 +51,6 @@ final class Shortcut {
         if let handler { RemoveEventHandler(handler) }
         key = nil
         handler = nil
+        isPressed = false
     }
 }

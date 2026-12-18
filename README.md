@@ -2,7 +2,7 @@
 
 Open TypeAloud once. It stays in the menu bar with the microphone off. In any text field, press **⌘⌥⇧S** (Command + Option + Shift + S) to start dictating. The waveform menu also offers **Start Dictation** and **Quit TypeAloud**.
 
-TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. Each dictation uses the app you were in when you pressed the shortcut.
+TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. You can switch apps while speaking. Press **⌘⌥⇧S** again from any app to finish and paste into the original text field, or press **Return** while the recorder has focus.
 
 | Key | In the recorder |
 | --- | --- |
@@ -11,7 +11,7 @@ TypeAloud starts capturing audio before showing the recorder when it already has
 | ⌘Q | Quit TypeAloud and release the global shortcut |
 | ⌘, | Open Settings and pause dictation |
 
-Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. After a paste or cancellation, TypeAloud returns to the menu bar. Pressing the shortcut during recording brings the existing recorder forward.
+Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. After a paste or cancellation, TypeAloud returns to the menu bar. While dictation is paused, the shortcut brings the open editor forward.
 
 ## Install
 
@@ -71,9 +71,9 @@ Claude and Codex still use all saved spellings during cleanup, independent of th
 
 ## Data handling
 
-Recognition runs locally. To support switching, TypeAloud buffers the current recording in memory (about 2 MB per minute) until you finish or cancel. It keeps no dictation history. When you select Codex or Claude, pressing Return sends your transcript, editing instructions, and all saved dictionary entries through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
+Recognition runs locally. To support switching, TypeAloud buffers the current recording in memory (about 2 MB per minute) until you finish or cancel. It keeps no dictation history. When you select Codex or Claude, finishing dictation sends your transcript, editing instructions, and all saved dictionary entries through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
 
-TypeAloud uses the clipboard to send ⌘V to the original app and restores the previous clipboard if it hasn't changed. If the destination is missing or the detected field changes, TypeAloud offers Copy. Some apps expose limited accessibility information or ignore synthetic paste events. Check the destination before pressing Return.
+TypeAloud uses the clipboard to send ⌘V to the original app and restores the previous clipboard if it hasn't changed. If the destination is missing or the detected field changes, TypeAloud offers Copy. Some apps expose limited accessibility information or ignore synthetic paste events. Check the destination before finishing dictation.
 
 ## Development
 

@@ -213,6 +213,15 @@ final class Session: ObservableObject {
         cancel()
     }
 
+    func handleShortcut() {
+        // Only invoke Paste globally. Retry, Copy and Close require the recorder.
+        if !isPaused && (phase == .recording || phase == .access) {
+            confirm()
+        } else {
+            present()
+        }
+    }
+
     func confirm() {
         guard !isPaused else { return }
         switch phase {

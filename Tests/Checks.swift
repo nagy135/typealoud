@@ -188,6 +188,32 @@ struct Checks {
         #expect(chunks.map(\.level) == [0, 0, 1])
     }
 
+    @Test @MainActor func dictationShortcut() {
+        let session = Session(destination: nil)
+        defer { session.cancel() }
+        var presentations = 0
+        session.present = { presentations += 1 }
+        let shortcut = Shortcut { session.handleShortcut() }
+
+        shortcut.setPressed(true)
+        #expect(presentations == 1)
+        session.speech.onAudio(0.1)
+        // Holding the shortcut as the microphone becomes ready must not finish.
+        shortcut.setPressed(true)
+        #expect(session.phase == .recording)
+        shortcut.setPressed(false)
+
+        session.setEditorOpen(true)
+        shortcut.setPressed(true)
+        shortcut.setPressed(false)
+        #expect(session.isPaused && session.phase == .recording && presentations == 2)
+
+        session.setEditorOpen(false)
+        session.speech.onAudio(0.1)
+        shortcut.setPressed(true)
+        #expect(session.phase == .finishing && presentations == 2)
+    }
+
     @Test @MainActor func consecutiveDictations() throws {
         let suite = "TypeAloudTest-" + UUID().uuidString
         let store = UserDefaults(suiteName: suite)!
@@ -623,7 +649,7 @@ struct Checks {
             try audio.read(into: buffer)
             try feed.push(buffer)
         }
-        session.confirm()
+        session.handleShortcut()
         for _ in 0..<200 where session.phase == .finishing {
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -635,6 +661,10 @@ struct Checks {
         print("PASS  Real SpeechAnalyzer stream, finalization and missing destination fallback")
         var dismissed = false
         session.onClose = { dismissed = true }
+        var presented = false
+        session.present = { presented = true }
+        session.handleShortcut()
+        #expect(presented && !dismissed && session.phase == .recovery)
         session.cancel()
         #expect(dismissed)
         print("PASS  Dismissal")

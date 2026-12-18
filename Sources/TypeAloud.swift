@@ -9,7 +9,11 @@ final class RecorderPanel: NSPanel {
 @MainActor
 final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
-    private lazy var shortcut = Shortcut { [weak self] in self?.startDictation() }
+    private lazy var shortcut = Shortcut { [weak self] in
+        guard let self, !quitting else { return }
+        if !active { startDictation() }
+        else if recorder.isVisible { session.handleShortcut() }
+    }
     private var quitting = false
     private var recorder: RecorderPanel!
     private enum Editor: String { case settings = "Settings", dictionary = "Dictionary" }
