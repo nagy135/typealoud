@@ -31,9 +31,12 @@ final class Session: ObservableObject {
 
     var placeholder: String {
         if isPaused { return "Click Done or press Escape to resume dictation." }
-        if reconnecting || phase == .starting { return "Wait for the red dot…" }
         if isListening { return "Speak now" }
         if !recognitionStatus.isEmpty { return recognitionStatus }
+        if phase == .starting && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            return "Requesting microphone access…"
+        }
+        if phase == .starting || reconnecting { return "Checking microphone input…" }
         if phase == .finishing { return "Finishing transcript…" }
         return ""
     }
@@ -104,7 +107,7 @@ final class Session: ObservableObject {
         if reconnecting && (phase == .starting || phase == .recording) { return "Reconnecting microphone" }
         if disconnected && phase == .recording { return "Microphone disconnected" }
         return switch phase {
-        case .starting: "Getting ready…"
+        case .starting: "Starting dictation"
         case .recording: recognition == .apple ? "Listening" : "Listening · Parakeet"
         case .finishing: "Finishing transcript"
         case .cleaning: "Editing with \(preferences.provider.rawValue)"

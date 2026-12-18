@@ -104,6 +104,25 @@ struct Checks {
         #expect(mic.received(frames: 1024, nonzero: false))
     }
 
+    @Test @MainActor func recorderStatus() {
+        let suite = "TypeAloudTest-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let session = Session(destination: nil, store: store)
+        let speech = session.speech
+        speech.onStatus("Downloading Apple… 42%")
+        #expect(session.placeholder == "Downloading Apple… 42%")
+        speech.onAudio(0.1)
+        #expect(session.placeholder == "Speak now")
+        #expect(session.listeningHint == "Downloading Apple… 42% Audio is buffered.")
+        speech.onStatus("")
+        speech.onReconnect()
+        #expect(session.title == "Reconnecting microphone")
+        #expect(session.placeholder == "Checking microphone input…")
+        speech.onAudio(0.1)
+        #expect(session.isListening && session.placeholder == "Speak now")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_PARAKEET"] == "1"))
     @MainActor func bluetoothStartup() async throws {
         let suite = "TypeAloudTest-" + UUID().uuidString

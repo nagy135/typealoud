@@ -1,6 +1,6 @@
 # TypeAloud
 
-Launch TypeAloud from Raycast while editing text on your Mac. Start speaking when the top-left dot turns **red** and the recorder says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. TypeAloud remembers the app you were using and exits after each dictation.
+Launch TypeAloud from Raycast while editing text on your Mac. The recorder follows your Mac’s light or dark appearance and shows microphone and speech model status during startup. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. TypeAloud remembers the app you were using and exits after each dictation.
 
 | Key | In the recorder |
 | --- | --- |
@@ -8,7 +8,7 @@ Launch TypeAloud from Raycast while editing text on your Mac. Start speaking whe
 | Escape | Cancel without pasting, including while waiting for cleanup |
 | ⌘, | Open Settings and pause dictation |
 
-Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. Wait for the red dot to return before speaking. TypeAloud registers no global shortcuts.
+Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. TypeAloud registers no global shortcuts.
 
 ## Install
 
@@ -38,7 +38,7 @@ Parakeet downloads about 1.2 GB of verified model files from Hugging Face once. 
 
 TypeAloud buffers audio from the first frame while it checks the input. The red dot appears after two consecutive buffers with sound, including faint room noise. Bluetooth inputs also get at least 320 ms of audio to settle. Some microphones filter quiet rooms to complete silence, so the dot also appears after 1.5 seconds of continuous input. This is an estimate of readiness. A muted microphone can still deliver silence.
 
-The timer counts received audio. If a microphone disconnects or stops delivering audio, TypeAloud pauses the timer and tries to reconnect up to three times. Wait for the red dot to return and repeat anything said during the gap.
+The timer counts received audio. If a microphone disconnects or stops delivering audio, TypeAloud pauses the timer and tries to reconnect up to three times. Once the recorder says **Listening** again, repeat anything said during the gap.
 
 With Parakeet, a pause after a short phrase can trigger an early preview. If Return produces no words despite a signal, TypeAloud tries the buffered recording once more with Parakeet’s longer windows on this Mac.
 

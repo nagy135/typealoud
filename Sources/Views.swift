@@ -1,17 +1,28 @@
 import SwiftUI
 
-private let sea = Color(red: 0.51, green: 0.89, blue: 0.86)
 private let recordingRed = Color(red: 1, green: 0.29, blue: 0.32)
-private let mist = Color(red: 0.72, green: 0.76, blue: 0.86)
 
 struct RecorderView: View {
     @ObservedObject var session: Session
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var panelBackground: Color {
+        colorScheme == .dark ? Color(red: 0.115, green: 0.135, blue: 0.205) : Color(red: 0.96, green: 0.97, blue: 0.99)
+    }
+
+    private var secondaryText: Color {
+        colorScheme == .dark ? Color(red: 0.72, green: 0.76, blue: 0.86) : Color(red: 0.31, green: 0.36, blue: 0.46)
+    }
+
+    private var teal: Color {
+        colorScheme == .dark ? Color(red: 0.51, green: 0.89, blue: 0.86) : Color(red: 0.02, green: 0.42, blue: 0.41)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
                 if session.isPaused {
-                    Image(systemName: "pause.fill").foregroundStyle(sea)
+                    Image(systemName: "pause.fill").foregroundStyle(teal)
                 } else if session.isListening {
                     Circle().fill(recordingRed).frame(width: 13, height: 13)
                         .background(Circle().fill(recordingRed.opacity(0.20)).padding(-4))
@@ -19,14 +30,14 @@ struct RecorderView: View {
                 } else if session.action == nil || session.reconnecting {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "waveform").foregroundStyle(sea)
+                    Image(systemName: "waveform").foregroundStyle(teal)
                 }
                 Text(session.title).font(.system(size: 14, weight: .semibold))
+                if session.isListening { meter } else { Spacer() }
                 if session.phase == .recording {
-                    meter
                     Text(String(format: "%02d:%02d", session.elapsed / 60, session.elapsed % 60))
-                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(mist)
-                } else { Spacer() }
+                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondaryText)
+                }
                 Button(action: session.showDictionary) {
                     Image(systemName: "book.closed").font(.system(size: 15)).frame(width: 24, height: 24)
                 }
@@ -41,14 +52,14 @@ struct RecorderView: View {
                     ScrollView {
                         if session.isListening && session.text.isEmpty {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(session.placeholder).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                                Text(session.placeholder).font(.system(size: 22, weight: .semibold))
                                 if let hint = session.listeningHint {
-                                    Text(hint).font(.system(size: 13)).foregroundStyle(mist)
+                                    Text(hint).font(.system(size: 13)).foregroundStyle(secondaryText)
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             Text(session.text.isEmpty ? session.placeholder : session.text)
-                                .foregroundStyle(session.text.isEmpty ? mist : .white)
+                                .foregroundStyle(session.text.isEmpty ? secondaryText : .primary)
                                 .font(.system(size: 18)).lineSpacing(3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -59,13 +70,13 @@ struct RecorderView: View {
                 }
             } else {
                 ScrollView {
-                    Text(session.detail).foregroundStyle(mist).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(session.detail).foregroundStyle(secondaryText).frame(maxWidth: .infinity, alignment: .leading)
                     if !session.text.isEmpty {
                         Text(session.text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity)
             }
-            Divider().overlay(.white.opacity(0.1))
+            Divider().overlay(Color.primary.opacity(0.1))
             HStack(spacing: 15) {
                 if let app = session.destination?.app {
                     if let image = app.icon {
@@ -74,7 +85,7 @@ struct RecorderView: View {
                     Text(app.localizedName ?? "Destination").lineLimit(1).truncationMode(.tail)
                 } else { Text("Clipboard") }
                 if session.preferences.provider != .none {
-                    Text(session.preferences.provider.rawValue).foregroundStyle(sea)
+                    Text(session.preferences.provider.rawValue).foregroundStyle(teal)
                 }
                 Spacer(minLength: 0)
                 if session.phase == .access || (session.phase == .failed && !session.text.isEmpty) {
@@ -84,19 +95,18 @@ struct RecorderView: View {
                 if let label = session.action {
                     Button(action: session.confirm) {
                         HStack(spacing: 7) { Text(label); Image(systemName: "return") }
-                            .fontWeight(.semibold).foregroundStyle(Color(red: 0.09, green: 0.14, blue: 0.21))
+                            .fontWeight(.semibold).foregroundStyle(panelBackground)
                             .padding(.horizontal, 12).frame(height: 28)
-                            .background(sea, in: RoundedRectangle(cornerRadius: 9))
+                            .background(teal, in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
-            }.font(.system(size: 12)).foregroundStyle(mist).frame(height: 28)
+            }.font(.system(size: 12)).foregroundStyle(secondaryText).frame(height: 28)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 20).padding(.vertical, 16)
         .frame(width: 470, height: 206)
-        .background(Color(red: 0.115, green: 0.135, blue: 0.205), in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.17)))
-        .environment(\.colorScheme, .dark)
+        .background(panelBackground, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color.primary.opacity(0.17)))
     }
 
     private var meter: some View {
@@ -106,7 +116,7 @@ struct RecorderView: View {
                 let h = 2 + CGFloat(value) * (size.height - 2)
                 let rect = CGRect(x: CGFloat(index) * step, y: (size.height - h) / 2, width: 3, height: h)
                 context.fill(Path(roundedRect: rect, cornerRadius: 1.5),
-                             with: .color(sea.opacity(0.28 + 0.72 * Double(value))))
+                             with: .color(teal.opacity(0.28 + 0.72 * Double(value))))
             }
         }.frame(height: 26).padding(.horizontal, 5).accessibilityLabel("Microphone level")
     }
