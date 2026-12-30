@@ -233,7 +233,54 @@ struct Checks {
             session.cancel()
             session.cancel()
             #expect(!device.isRunning && closed == count)
+            #expect(session.history.entries.isEmpty)
         }
+    }
+
+    @Test @MainActor func dictationHistory() throws {
+        let suite = "TypeAloudTest-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let history = History(store: store)
+        history.record(" \n\t")
+        #expect(history.entries.isEmpty)
+        for i in 1...History.limit { history.record("Output \(i)") }
+        let output = "  First line\nSecond line 🎙️"
+        history.record(output)
+
+        let session = Session(destination: nil, store: store)
+        session.speech.onAudio(0.1)
+        session.speech.onText("Current draft")
+        session.setEditorOpen(true)
+        defer { session.cancel() }
+        let entries = session.history.entries
+        #expect(entries.count == History.limit)
+        #expect(entries.last?.text == "Output 2")
+        let newest = try #require(entries.first)
+        #expect(newest.id == history.entries.first?.id)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(newest.copy(to: board))
+        #expect(board.string(forType: .string) == output)
+        #expect(entries[1].copy(to: board))
+        #expect(board.string(forType: .string) == "Output \(History.limit)")
+        #expect(session.isPaused && session.text == "Current draft")
+        session.history.clear()
+        #expect(History(store: store).entries.isEmpty)
+    }
+
+    @Test @MainActor func historyPlacement() {
+        let screen = NSRect(x: -1280, y: 80, width: 1280, height: 720)
+        let size = NSSize(width: 470, height: 312)
+        var recorder = NSRect(x: -990, y: 120, width: 470, height: 206)
+        let above = TypeAloud.historyLayout(recorder: recorder, history: size, screen: screen)
+        #expect(above.recorder == recorder.origin && above.history.y == recorder.maxY + 8)
+        recorder.origin = NSPoint(x: -400, y: 550)
+        let adjusted = TypeAloud.historyLayout(recorder: recorder, history: size, screen: screen)
+        #expect(screen.contains(NSRect(origin: adjusted.history, size: size)))
+        #expect(screen.contains(NSRect(origin: adjusted.recorder, size: recorder.size)))
+        #expect(adjusted.recorder.x == adjusted.history.x)
+        #expect(adjusted.history.y == adjusted.recorder.y + recorder.height + 8)
     }
 
     @Test @MainActor func pauseDuringStartupAndCancel() throws {
@@ -659,6 +706,7 @@ struct Checks {
             throw AppError("Missing or incomplete speech recognition")
         }
         print("PASS  Real SpeechAnalyzer stream, finalization and missing destination fallback")
+        #expect(History(store: store).entries.map(\.text) == [session.text])
         var dismissed = false
         session.onClose = { dismissed = true }
         var presented = false

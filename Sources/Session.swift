@@ -14,6 +14,7 @@ final class Session: ObservableObject {
     @Published private(set) var disconnected = false
     var elapsed: Int { speech.recordedFrames / 16_000 }
     private let store: UserDefaults
+    lazy var history = History(store: store)
     @Published private(set) var dictionary: [String] {
         didSet {
             store.set(dictionary, forKey: "dictionary")
@@ -61,6 +62,7 @@ final class Session: ObservableObject {
 
     @Published private(set) var destination: Destination?
     let speech: Dictation
+    var toggleHistory: () -> Void = {}
     var showDictionary: () -> Void = {}
     var showSettings: () -> Void = {}
     var present: () -> Void = {}
@@ -149,6 +151,7 @@ final class Session: ObservableObject {
     }
 
     var canConfigure: Bool { [.starting, .recording, .retry, .failed].contains(phase) }
+    var canShowHistory: Bool { canConfigure || phase == .access || phase == .recovery }
 
     func dictionaryEntry(_ input: String) -> String? {
         let term = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -266,6 +269,9 @@ final class Session: ObservableObject {
                 return
             }
         }
+        // Save the finished output once, even if paste needs permission or manual recovery.
+        guard !closed, !Task.isCancelled else { return }
+        history.record(text)
         await deliver()
     }
 

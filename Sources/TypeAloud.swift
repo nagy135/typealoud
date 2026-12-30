@@ -12,12 +12,14 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var shortcut = Shortcut { [weak self] in
         guard let self, !quitting else { return }
         if !active { startDictation() }
+        else if editor != nil { present() }
         else if recorder.isVisible { session.handleShortcut() }
     }
     private var quitting = false
     private var recorder: RecorderPanel!
-    private enum Editor: String { case settings = "Settings", dictionary = "Dictionary" }
-    private var editor: NSWindow?
+    private enum Editor: String { case settings = "Settings", dictionary = "Dictionary", history = "History" }
+    private var editor: (kind: Editor, window: NSWindow)?
+    private var recorderMove: (from: NSPoint, to: NSPoint)?
     private var session: Session!
     private var active = false
     private var keys: Any?
@@ -108,6 +110,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Build the next recorder while idle. No audio device or recognizer is started here.
     private func prepareSession() {
         session = Session(destination: nil)
+        session.toggleHistory = { [weak self] in self?.toggleHistory() }
         session.showSettings = { [weak self] in self?.open(.settings) }
         session.showDictionary = { [weak self] in self?.open(.dictionary) }
         session.present = { [weak self] in self?.present() }
@@ -129,6 +132,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func endDictation() {
         active = false
+        dismissEditor()
         if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
         else { prepareSession() }
     }
@@ -147,7 +151,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func present() {
         NSApp.activate(ignoringOtherApps: true)
-        (editor ?? recorder).makeKeyAndOrderFront(nil)
+        (editor?.window ?? recorder).makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -156,8 +160,12 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard active, recorder.isVisible else { return false }
+        guard active, recorder.isVisible, editor?.window.attachedSheet == nil else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if mods == .command && event.charactersIgnoringModifiers?.lowercased() == "h" {
+            if !event.isARepeat { toggleHistory() }
+            return true
+        }
         if mods == .command && event.charactersIgnoringModifiers == "," {
             open(.settings)
             return true
@@ -165,7 +173,7 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let close = (mods == .command && event.charactersIgnoringModifiers == "w") ||
                     (mods.isEmpty && event.keyCode == 53)
         if let editor {
-            if close { editor.close(); return true }
+            if close { editor.window.close(); return true }
             return false
         }
         if close { session.cancel(); return true }
@@ -176,17 +184,22 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    private func toggleHistory() {
+        if let editor, editor.kind == .history { editor.window.close() }
+        else { open(.history) }
+    }
+
     private func open(_ kind: Editor) {
-        guard active, session.canConfigure else { return }
-        let title = "TypeAloud " + kind.rawValue
-        if let editor, editor.title == title { editor.makeKeyAndOrderFront(nil); return }
+        guard active, kind == .history ? session.canShowHistory : session.canConfigure else { return }
+        if let editor, editor.kind == kind { editor.window.makeKeyAndOrderFront(nil); return }
         session.setEditorOpen(true)
         // Replacing an editor must not resume capture between the two windows.
-        editor?.delegate = nil
-        editor?.close()
-        let done: () -> Void = { [weak self] in self?.editor?.close() }
+        dismissEditor()
+        let done: () -> Void = { [weak self] in self?.editor?.window.close() }
         let host: NSView
         switch kind {
+        case .history:
+            host = NSHostingView(rootView: HistoryView(history: session.history, done: done))
         case .settings:
             host = NSHostingView(rootView: SettingsView(session: session, done: done))
         case .dictionary:
@@ -194,20 +207,58 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = title
+        window.title = "TypeAloud " + kind.rawValue
         window.level = .floating
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.delegate = self
-        window.center()
-        editor = window
+        editor = (kind, window)
+        if kind == .history {
+            let layout = Self.historyLayout(recorder: recorder.frame, history: window.frame.size,
+                                            screen: recorder.screen?.visibleFrame)
+            if layout.recorder != recorder.frame.origin {
+                recorderMove = (recorder.frame.origin, layout.recorder)
+                recorder.setFrameOrigin(layout.recorder)
+            }
+            window.setFrameOrigin(layout.history)
+            recorder.addChildWindow(window, ordered: .above)
+        } else {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
     }
 
+    static func historyLayout(recorder: NSRect, history: NSSize, screen: NSRect?) -> (recorder: NSPoint, history: NSPoint) {
+        let offset = recorder.height + 8
+        var origin = recorder.origin
+        if let screen {
+            origin.x = max(screen.minX, min(origin.x, screen.maxX - history.width))
+            origin.y = max(screen.minY, min(origin.y, screen.maxY - history.height - offset))
+        }
+        return (origin, NSPoint(x: origin.x, y: origin.y + offset))
+    }
+
+    private func dismissEditor() {
+        guard let window = editor?.window else { return }
+        window.delegate = nil
+        detachEditor()
+        window.close()
+    }
+
+    private func detachEditor() {
+        if let editor, editor.kind == .history {
+            recorder.removeChildWindow(editor.window)
+            // Restore the original position unless the user dragged the recorder.
+            if let move = recorderMove, recorder.frame.origin == move.to { recorder.setFrameOrigin(move.from) }
+            recorderMove = nil
+        }
+        editor = nil
+    }
+
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === editor {
-            editor = nil
+        if notification.object as? NSWindow === editor?.window {
+            detachEditor()
             session.setEditorOpen(false)
             present()
         }

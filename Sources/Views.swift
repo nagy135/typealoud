@@ -22,6 +22,10 @@ struct RecorderView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
                 statusRow.recorderDragArea()
+                Button(action: session.toggleHistory) {
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).frame(width: 24, height: 24)
+                }
+                .help("History (⌘H)").accessibilityLabel("History").disabled(!session.canShowHistory)
                 Button(action: session.showDictionary) {
                     Image(systemName: "book.closed").font(.system(size: 15)).frame(width: 24, height: 24)
                 }
@@ -75,7 +79,7 @@ struct RecorderView: View {
                 if session.phase == .access || (session.phase == .failed && !session.text.isEmpty) {
                     Button("Copy", action: session.copy)
                 }
-                Button("Cancel  esc", action: session.cancel)
+                Button(session.isPaused ? "Cancel dictation" : "Cancel  esc", action: session.cancel)
                 if let label = session.action {
                     Button(action: session.confirm) {
                         HStack(spacing: 7) { Text(label); Image(systemName: "return") }
@@ -142,6 +146,86 @@ private extension View {
             .allowsWindowActivationEvents()
             .pointerStyle(.grabIdle)
             .help("Drag to move the recorder")
+    }
+}
+
+struct HistoryView: View {
+    @ObservedObject var history: History
+    let done: () -> Void
+    @State private var hovered: UUID?
+    @State private var copied: UUID?
+    @State private var copyFailed = false
+    @State private var confirmingClear = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if history.entries.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath").font(.title).foregroundStyle(.secondary)
+                    Text("No dictations yet").fontWeight(.semibold)
+                    Text("Your last \(History.limit) finished dictations will appear here.").foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(history.entries) { entry in
+                            row(entry)
+                            if entry.id != history.entries.last?.id { Divider().padding(.horizontal, 12) }
+                        }
+                    }.padding(8)
+                }
+            }
+            Divider()
+            HStack {
+                Button("Clear History…") { confirmingClear = true }
+                    .disabled(history.entries.isEmpty)
+                    .alert("Clear all dictation history?", isPresented: $confirmingClear) {
+                        Button("Clear History", role: .destructive) { history.clear() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This removes all saved outputs from this Mac. You can’t undo this.")
+                    }
+                Spacer()
+                if !history.entries.isEmpty {
+                    Text(copyFailed ? "Copy failed" : "Click an entry to copy")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Done", action: done).buttonStyle(.borderedProminent)
+            }.padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .frame(width: 470, height: 280)
+        .task(id: copied) {
+            guard copied != nil else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            copied = nil
+        }
+    }
+
+    private func row(_ entry: History.Entry) -> some View {
+        Button {
+            copyFailed = !entry.copy()
+            copied = copyFailed ? nil : entry.id
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                    Spacer()
+                    if copied == entry.id {
+                        Label("Copied", systemImage: "checkmark").foregroundStyle(.tint)
+                    } else {
+                        Image(systemName: "doc.on.doc")
+                    }
+                }.font(.caption).foregroundStyle(.secondary).frame(height: 16)
+                Text(verbatim: entry.text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.primary.opacity(hovered == entry.id ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in hovered = inside ? entry.id : nil }
+        .accessibilityHint("Copy this dictation to the clipboard")
     }
 }
 

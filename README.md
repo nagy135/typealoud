@@ -10,8 +10,13 @@ TypeAloud starts capturing audio before showing the recorder when it already has
 | Escape | Cancel without pasting, including while waiting for cleanup |
 | ⌘Q | Quit TypeAloud and release the global shortcut |
 | ⌘, | Open Settings and pause dictation |
+| ⌘H | Show or hide History above the recorder |
 
-Settings apply to the current dictation and persist across launches. Opening Settings or Dictionary stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. After a paste or cancellation, TypeAloud returns to the menu bar. While dictation is paused, the shortcut brings the open editor forward.
+Settings apply to the current dictation and persist across launches. Opening Settings, Dictionary or History stops the microphone and pauses the timer. Click Done, press Escape or ⌘W, or close the window to resume the same dictation. The red dot indicates that the microphone is ready again. After a paste or cancellation, TypeAloud returns to the menu bar. While dictation is paused, the global shortcut brings the open window forward.
+
+## History
+
+Press **⌘H** with the recorder focused or click the clock icon to see your last 50 finished dictations, newest first. Click any entry to copy its full text. History stays open and your current draft stays paused. Press **⌘H** again to resume. Choose **Clear History** to remove all saved entries.
 
 ## Install
 
@@ -71,7 +76,9 @@ Claude and Codex still use all saved spellings during cleanup, independent of th
 
 ## Data handling
 
-Recognition runs locally. To support switching, TypeAloud buffers the current recording in memory (about 2 MB per minute) until you finish or cancel. It keeps no dictation history. When you select Codex or Claude, finishing dictation sends your transcript, editing instructions, and all saved dictionary entries through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
+Recognition runs locally. To support switching, TypeAloud buffers the current recording in memory (about 2 MB per minute) until you finish or cancel. History saves the final text after any cleanup and its timestamp in local app preferences, even if automatic paste fails. It persists across launches. Audio and unfinished drafts are never saved to History.
+
+When you select Codex or Claude, finishing dictation sends your transcript, editing instructions, and all saved dictionary entries through that CLI. Provider data policies apply. Cancelling can prevent a paste but cannot retract a request already sent.
 
 TypeAloud uses the clipboard to send ⌘V to the original app and restores the previous clipboard if it hasn't changed. If the destination is missing or the detected field changes, TypeAloud offers Copy. Some apps expose limited accessibility information or ignore synthetic paste events. Check the destination before finishing dictation.
 
