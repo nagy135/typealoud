@@ -2,7 +2,7 @@
 
 Open TypeAloud once. It stays in the menu bar with the microphone off. In any text field, press **⌘⌥⇧S** (Command + Option + Shift + S) to start dictating. The waveform menu also offers **Start Dictation** and **Quit TypeAloud**.
 
-TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. You can switch apps while speaking. Press **⌘⌥⇧S** again from any app to finish and paste into the original text field, or press **Return** while the recorder has focus.
+TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. Drag the handle at the top of the recorder or the status row to move it. You can switch apps while speaking. Press **⌘⌥⇧S** again from any app to finish and paste into the original text field, or press **Return** while the recorder has focus.
 
 | Key | In the recorder |
 | --- | --- |

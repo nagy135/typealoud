@@ -21,23 +21,7 @@ struct RecorderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
-                if session.isPaused {
-                    Image(systemName: "pause.fill").foregroundStyle(teal)
-                } else if session.isListening {
-                    Circle().fill(recordingRed).frame(width: 13, height: 13)
-                        .background(Circle().fill(recordingRed.opacity(0.20)).padding(-4))
-                        .accessibilityHidden(true)
-                } else if session.action == nil || session.reconnecting {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "waveform").foregroundStyle(teal)
-                }
-                Text(session.title).font(.system(size: 14, weight: .semibold))
-                if session.isListening { meter } else { Spacer() }
-                if session.phase == .recording {
-                    Text(String(format: "%02d:%02d", session.elapsed / 60, session.elapsed % 60))
-                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondaryText)
-                }
+                statusRow.recorderDragArea()
                 Button(action: session.showDictionary) {
                     Image(systemName: "book.closed").font(.system(size: 15)).frame(width: 24, height: 24)
                 }
@@ -46,7 +30,7 @@ struct RecorderView: View {
                     Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 24, height: 24)
                 }
                 .help("Settings (⌘,)").accessibilityLabel("Settings").disabled(!session.canConfigure)
-            }.frame(height: 28)
+            }
             if session.detail.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -107,6 +91,35 @@ struct RecorderView: View {
         .frame(width: 470, height: 206)
         .background(panelBackground, in: RoundedRectangle(cornerRadius: 22))
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color.primary.opacity(0.17)))
+        .overlay(alignment: .top) {
+            Capsule().fill(secondaryText.opacity(0.55))
+                .frame(width: 40, height: 4)
+                .frame(maxWidth: .infinity).frame(height: 16)
+                .recorderDragArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: 9) {
+            if session.isPaused {
+                Image(systemName: "pause.fill").foregroundStyle(teal)
+            } else if session.isListening {
+                Circle().fill(recordingRed).frame(width: 13, height: 13)
+                    .background(Circle().fill(recordingRed.opacity(0.20)).padding(-4))
+                    .accessibilityHidden(true)
+            } else if session.action == nil || session.reconnecting {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "waveform").foregroundStyle(teal)
+            }
+            Text(session.title).font(.system(size: 14, weight: .semibold))
+            if session.isListening { meter } else { Spacer() }
+            if session.phase == .recording {
+                Text(String(format: "%02d:%02d", session.elapsed / 60, session.elapsed % 60))
+                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondaryText)
+            }
+        }.frame(height: 28)
     }
 
     private var meter: some View {
@@ -119,6 +132,16 @@ struct RecorderView: View {
                              with: .color(teal.opacity(0.28 + 0.72 * Double(value))))
             }
         }.frame(height: 26).padding(.horizontal, 5).accessibilityLabel("Microphone level")
+    }
+}
+
+private extension View {
+    func recorderDragArea() -> some View {
+        contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents()
+            .pointerStyle(.grabIdle)
+            .help("Drag to move the recorder")
     }
 }
 
