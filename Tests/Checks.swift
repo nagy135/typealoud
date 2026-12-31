@@ -36,14 +36,14 @@ import Testing
 
 @Suite(.serialized)
 struct Checks {
-    @MainActor private func sample(short: Bool = false) throws -> AVAudioFile {
+    @MainActor private func sample(short: Bool = false, _ words: String? = nil) throws -> AVAudioFile {
         let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + (short ? ".wav" : ".aiff"))
         defer { try? FileManager.default.removeItem(at: temp) }
         let say = Process()
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", "Samantha", "-o", temp.path] + (short
             ? ["--file-format=WAVE", "--data-format=LEI16@16000", "Hello world"]
-            : ["Please move the meeting to Friday at three. Send the updated agenda to the entire team."])
+            : [words ?? "Please move the meeting to Friday at three. Send the updated agenda to the entire team."])
         try say.run()
         say.waitUntilExit()
         return try AVAudioFile(forReading: temp)
@@ -169,6 +169,82 @@ struct Checks {
         #expect(session.isListening)
         let text = try await speech.finish().lowercased()
         #expect(text.hasPrefix("please move") && text.contains("team"))
+    }
+
+    @Test func voiceCommand() {
+        #expect(VoiceCommand.removed(from: "Change its color. Dictation finished") == "Change its color.")
+        #expect(VoiceCommand.removed(from: "Change its color, dictation finished.") == "Change its color")
+        #expect(VoiceCommand.removed(from: "Change its color DICTATION, FINISHED!") == "Change its color")
+        #expect(VoiceCommand.removed(from: "Dictation finished.") == "")
+        #expect(VoiceCommand.removed(from: "The dictation finished early.") == nil)
+        #expect(VoiceCommand.removed(from: "Dictation finish") == nil)
+        #expect(VoiceCommand.removed(from: "Predictation finished") == nil)
+        #expect(!VoiceCommand.isDue(quietFrames: 31_999, unchangedFrames: 32_000))
+        #expect(!VoiceCommand.isDue(quietFrames: 40_000, unchangedFrames: 7_999))
+        #expect(VoiceCommand.isDue(quietFrames: 32_000, unchangedFrames: 8_000))
+        #expect(VoiceCommand.isDue(quietFrames: 0, unchangedFrames: 64_000))
+    }
+
+    enum Ending: String, CaseIterable { case quiet, noisy, commandOnly, midSentence }
+
+    // Runs at live speed because the preview has to keep up with the microphone.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_PARAKEET"] == "1"), arguments: Ending.allCases)
+    @MainActor func finishByVoice(_ ending: Ending) async throws {
+        let suite = "TypeAloudTest-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        store.set(RecognitionEngine.parakeet.rawValue, forKey: "recognition")
+        let device = TestMicrophone()
+        let speech = Dictation(microphone: Microphone(device: device))
+        let session = Session(destination: nil, store: store, speech: speech)
+        session.preferences.provider = .none
+        defer { session.cancel() }
+        var closed = false
+        session.onClose = { closed = true }
+        let words = switch ending {
+        case .quiet, .noisy: "Please move the meeting to Friday. Dictation finished."
+        case .commandOnly: "Dictation finished."
+        case .midSentence: "The dictation finished early, so move the meeting to Friday."
+        }
+        let audio = try sample(words)
+        try speech.startCapture()
+        for _ in 0..<600 where !session.recognitionStatus.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        let format = audio.processingFormat
+        let frames = AVAudioFrameCount(format.sampleRate / 10)
+        let clock = ContinuousClock(), start = clock.now
+        let spoken = Double(audio.length) / format.sampleRate
+        var stopped: Double?
+        for i in 1...Int((spoken + 7) * 10) {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+            if audio.framePosition < audio.length {
+                try audio.read(into: buffer, frameCount: frames)
+            } else {
+                buffer.frameLength = frames
+                for j in 0..<Int(frames) {
+                    buffer.floatChannelData![0][j] = ending == .noisy ? .random(in: -0.02...0.02) : 0
+                }
+            }
+            device.send(buffer)
+            try await Task.sleep(until: start + .milliseconds(i * 100))
+            if session.phase != .recording && session.phase != .starting {
+                stopped = Double(i) / 10 - spoken
+                break
+            }
+        }
+        for _ in 0..<200 where session.phase == .finishing && !closed { try await Task.sleep(for: .milliseconds(25)) }
+        print("Finish by voice", ending, stopped ?? -1, session.phase, session.text)
+        switch ending {
+        case .quiet, .noisy:
+            try #require(stopped != nil)
+            #expect(session.phase == .recovery && !device.isRunning)
+            #expect(session.text.lowercased().contains("friday") && !session.text.lowercased().contains("dictation"))
+            #expect(session.history.entries.map(\.text) == [session.text])
+        case .commandOnly:
+            #expect(stopped != nil && closed && session.history.entries.isEmpty)
+        case .midSentence:
+            #expect(stopped == nil && session.phase == .recording)
+            #expect(session.text.lowercased().contains("dictation finished early"))
+        }
     }
 
     @Test @MainActor func queueInputLevels() async throws {

@@ -72,6 +72,8 @@ final class Session: ObservableObject {
     private var raw = ""
     private var askedForAccess = false
     private var closed = false
+    private var textFrame = 0
+    private var finishedByVoice = false
 
     init(destination: Destination?, store: UserDefaults = .standard, speech: Dictation = Dictation()) {
         self.speech = speech
@@ -83,7 +85,11 @@ final class Session: ObservableObject {
         self.destination = destination
         configureRecognition()
         speech.onStatus = { [weak self] value in self?.recognitionStatus = value }
-        speech.onText = { [weak self] value in self?.text = value }
+        speech.onText = { [weak self] value in
+            guard let self else { return }
+            text = value
+            textFrame = self.speech.recordedFrames
+        }
         speech.onReconnect = { [weak self] in
             self?.reconnecting = true
             self?.levels = [Float](repeating: 0, count: 48)
@@ -102,6 +108,7 @@ final class Session: ObservableObject {
             if reconnecting { reconnecting = false }
             levels.removeFirst()
             levels.append(level)
+            finishIfSpoken()
         }
         speech.onError = { [weak self] error in self?.fail(error) }
     }
@@ -225,6 +232,14 @@ final class Session: ObservableObject {
         }
     }
 
+    private func finishIfSpoken() {
+        guard isListening,
+              VoiceCommand.isDue(quietFrames: speech.quietFrames, unchangedFrames: speech.recordedFrames - textFrame),
+              VoiceCommand.removed(from: text) != nil else { return }
+        finishedByVoice = true
+        confirm()
+    }
+
     func confirm() {
         guard !isPaused else { return }
         switch phase {
@@ -237,6 +252,11 @@ final class Session: ObservableObject {
                     raw = try await speech.finish()
                     try Task.checkCancellation()
                     guard phase == .finishing else { return }
+                    if finishedByVoice, let spoken = VoiceCommand.removed(from: raw) {
+                        raw = spoken
+                        // Only the command was spoken, so there is nothing to paste.
+                        if raw.isEmpty { cancel(); return }
+                    }
                     if raw.isEmpty { fail(AppError("No speech detected. Close and start a new dictation.")); return }
                     await process()
                 } catch { if !Task.isCancelled { fail(error) } }

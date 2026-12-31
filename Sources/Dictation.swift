@@ -102,7 +102,7 @@ final class Dictation {
     private var firstPause: Task<Void, Never>?
     private var receivedText = false
     private var activeFrames = 0
-    private var quietFrames = 0
+    private(set) var quietFrames = 0
     private(set) var recordedFrames = 0
     var hasSignal: Bool { activeFrames >= 3_200 }
     private var feed: AudioFeed?

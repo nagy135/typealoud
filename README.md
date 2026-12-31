@@ -4,6 +4,8 @@ Open TypeAloud once. It stays in the menu bar with the microphone off. In any te
 
 TypeAloud starts capturing audio before showing the recorder when it already has microphone permission. Start speaking when it says **Speak now**. Choose Apple or NVIDIA Parakeet Unified for live English transcription on your Mac. Drag the handle at the top of the recorder or the status row to move it. You can switch apps while speaking. Press **⌥⌘S** again from any app to finish and paste into the original text field, or press **Return** while the recorder has focus.
 
+To finish hands-free, say **“dictation finished”** as your last words and stay quiet for two seconds. TypeAloud removes the phrase and pastes the rest. With steady background noise it waits until the transcript has been unchanged for four seconds. The phrase does nothing in the middle of a dictation. If you say only the phrase, TypeAloud closes without pasting. To keep those words at the end of your text, finish with Return or ⌥⌘S before the two seconds are up.
+
 | Key | In the recorder |
 | --- | --- |
 | Return | Finish the transcript, run the selected cleanup if any, then paste |
