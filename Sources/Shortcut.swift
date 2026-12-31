@@ -40,7 +40,7 @@ final class Shortcut {
         }, types.count, types, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return status }
         let id = EventHotKeyID(signature: Self.signature, id: 1)
-        let result = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | optionKey | shiftKey),
+        let result = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | optionKey),
                                          id, target, OptionBits(kEventHotKeyExclusive), &key)
         if result != noErr { unregister() }
         return result

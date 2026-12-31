@@ -60,14 +60,14 @@ final class TypeAloud: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let log = Logger(subsystem: "com.nagy135.typealoud", category: "Shortcut")
         if result == 0 {
             start.keyEquivalent = "s"
-            start.keyEquivalentModifierMask = [.command, .option, .shift]
-            statusItem.button?.toolTip = "TypeAloud (⌥⇧⌘S)"
+            start.keyEquivalentModifierMask = [.command, .option]
+            statusItem.button?.toolTip = "TypeAloud (⌥⌘S)"
             log.notice("Dictation shortcut registered")
         } else {
             log.error("Dictation shortcut registration failed (\(result))")
             statusItem.button?.toolTip = "TypeAloud — shortcut unavailable"
             let alert = NSAlert()
-            alert.messageText = "TypeAloud couldn’t register ⌥⇧⌘S"
+            alert.messageText = "TypeAloud couldn’t register ⌥⌘S"
             alert.informativeText = "Check for another app using this shortcut, then relaunch TypeAloud. You can still start dictation from the waveform menu."
             alert.runModal()
         }
